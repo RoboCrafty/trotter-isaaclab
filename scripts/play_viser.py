@@ -12,8 +12,9 @@ then forward the Viser port (8081) with ``ssh -N -L 8081:127.0.0.1:8081 <host>``
 All the usual ``play`` arguments (--task, --num_envs, --checkpoint, --viz, --real-time) work.
 
 Extra arguments:
+    --viser_port N     port of the Viser window (default: the task's VISER_PORT, 8081)
     --control_port N   port for a separate control server, used only if the sliders cannot be attached to the
-                       Viser window of the simulation (default 8083)
+                       Viser window of the simulation (default 8084)
 """
 
 import argparse
@@ -32,6 +33,16 @@ import trotter_isaaclab.tasks  # noqa: F401
 from isaaclab_rl.entrypoints.backends import play_rsl_rl as P
 
 COMMAND_NAME = "base_velocity"
+
+
+def _set_viser_port(env_cfg, port: int) -> None:
+    """Override the port of the Viser window, whichever way the task config stores its backend."""
+    visualizers = env_cfg.sim.visualizer_cfgs
+    for viz in visualizers if isinstance(visualizers, list) else [visualizers]:
+        for backend in viz.backend if isinstance(viz.backend, list) else [viz.backend]:
+            target = getattr(backend, "viser", backend)  # a MultiBackendVisualizerCfg holds it as .viser
+            if hasattr(target, "port"):
+                target.port = port
 
 
 def _find_viser_server(env):
@@ -62,11 +73,14 @@ def _add_controls(server, ranges):
 def main() -> None:
     # --control_port is ours: remove it before handing the rest to Isaac Lab's parser
     own = argparse.ArgumentParser(add_help=False)
-    own.add_argument("--control_port", type=int, default=8083)
+    own.add_argument("--viser_port", type=int, default=None)
+    own.add_argument("--control_port", type=int, default=8084)
     own_args, rest = own.parse_known_args(sys.argv[1:])
     args_cli = P._parse_args(rest)
 
     env_cfg, agent_cfg = P.resolve_task_config(args_cli.task, args_cli.agent, play_mode=True)
+    if own_args.viser_port is not None:
+        _set_viser_port(env_cfg, own_args.viser_port)
     # hold the command we set: no random resampling, no "stand still" robots
     cmd_cfg = getattr(env_cfg.commands, COMMAND_NAME)
     cmd_cfg.resampling_time_range = (1.0e9, 1.0e9)
