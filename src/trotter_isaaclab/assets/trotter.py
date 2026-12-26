@@ -81,8 +81,10 @@ TROTTER_CFG = ArticulationCfg(
         activate_contact_sensors=True,
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        # The XML places the base 0.18 m up with all joints at 0 (soles flat on the ground); drop from slightly higher.
-        pos=(0.0, 0.0, 0.20),
+        # Measured in simulation: with all joints at 0 the robot rests with its base frame at z = 0.327 m
+        # (the USD base frame is higher than the XML's 0.18). Spawn about 1 cm above that, never below it:
+        # spawning with the feet inside the ground launches the robot.
+        pos=(0.0, 0.0, 0.335),
         joint_pos={".*": 0.0},
     ),
     actuators={"hip_thigh": HIP_THIGH_SERVO_CFG, "knee": KNEE_SERVO_CFG},
