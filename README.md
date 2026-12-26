@@ -3,7 +3,8 @@
 An installable downstream Isaac Lab task package with a standard uv `src` layout.
 
 The registered tasks are:
-- `Trotter-Velocity-Flat-v0`
+- `Trotter-Velocity-Rough-v0`: rough terrain scaled for Trotter (the main task)
+- `Trotter-Velocity-Flat-v0`: flat plane, for debugging
 
 ## Implement the Task
 

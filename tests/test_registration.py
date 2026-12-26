@@ -13,6 +13,11 @@ import trotter_isaaclab.tasks  # noqa: F401
 def test_task_registrations():
     """The project tasks must expose valid environment and agent entry points."""
     expected = {
+        "Trotter-Velocity-Rough-v0": {
+            "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
+            "env_cfg_entry_point": "trotter_isaaclab.tasks.velocity.config.trotter.env_cfg:TrotterRoughEnvCfg",
+            "default_agent": "rsl_rl",
+        },
         "Trotter-Velocity-Flat-v0": {
             "entry_point": "isaaclab.envs:ManagerBasedRLEnv",
             "env_cfg_entry_point": "trotter_isaaclab.tasks.velocity.config.trotter.env_cfg:TrotterFlatEnvCfg",

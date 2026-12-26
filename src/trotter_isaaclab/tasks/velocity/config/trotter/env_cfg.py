@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
-"""Velocity-tracking task for Trotter on flat ground.
+"""Velocity-tracking task for Trotter, on rough terrain and (for debugging) on flat ground.
 
 Starts from Isaac Lab's stock locomotion velocity task and changes only what differs for this robot:
 
@@ -12,6 +12,8 @@ Starts from Isaac Lab's stock locomotion velocity task and changes only what dif
 
 import math
 
+from isaaclab_visualizers.viser import ViserBackendCfg
+
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -21,13 +23,13 @@ from isaaclab.sensors import ImuCfg
 from isaaclab.utils import configclass
 from isaaclab.utils.noise import UniformNoiseCfg as Unoise
 
-from isaaclab_visualizers.viser import ViserBackendCfg
-
 from isaaclab_tasks.core.velocity import mdp
 from isaaclab_tasks.core.velocity.velocity_env_cfg import LocomotionVelocityRoughEnvCfg
 from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
+
+from .terrain import TROTTER_ROUGH_TERRAINS_CFG
 
 VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
@@ -72,20 +74,20 @@ class TrotterObservationsCfg:
 
 
 @configclass
-class TrotterFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
-    """Trotter velocity tracking on flat terrain."""
+class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
+    """Trotter velocity tracking on rough terrain."""
 
     observations: TrotterObservationsCfg = TrotterObservationsCfg()
 
     def __post_init__(self):
         super().__post_init__()
 
-        # --- scene: flat ground, Trotter, IMU on the base ---
+        # --- scene: rough terrain, Trotter, IMU on the base ---
         self.scene.robot = TROTTER_CFG.replace(prim_path=f"{ROBOT}")
-        self.scene.terrain.terrain_type = "plane"
-        self.scene.terrain.terrain_generator = None
+        # a copy, because play_mode() modifies it
+        self.scene.terrain.terrain_generator = TROTTER_ROUGH_TERRAINS_CFG.replace(curriculum=True)
+        # the policy is blind: no height scan
         self.scene.height_scanner = None
-        self.curriculum.terrain_levels = None
         self.scene.imu = ImuCfg(prim_path=f"{ROBOT}/Geometry/{BASE_BODY}", update_period=0.0)
         # contacts on the base (for termination) and the feet
         self.scene.contact_forces.prim_path = f"{ROBOT}/Geometry/.*"
@@ -168,3 +170,15 @@ class TrotterFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
     def play_mode(self):
         super().play_mode()
         self.scene.num_envs = 16
+
+
+@configclass
+class TrotterFlatEnvCfg(TrotterRoughEnvCfg):
+    """Trotter velocity tracking on a flat plane, for debugging."""
+
+    def __post_init__(self):
+        super().__post_init__()
+
+        self.scene.terrain.terrain_type = "plane"
+        self.scene.terrain.terrain_generator = None
+        self.curriculum.terrain_levels = None
