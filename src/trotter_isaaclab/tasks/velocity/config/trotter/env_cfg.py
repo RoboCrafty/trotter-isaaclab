@@ -91,10 +91,8 @@ class TrotterFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.scene.contact_forces.prim_path = f"{ROBOT}/Geometry/.*"
 
         # --- simulation / camera (tiny robot) ---
-        newton_mjwarp = self.sim.physics.newton_mjwarp
-        newton_mjwarp.solver_cfg.njmax = 60
-        newton_mjwarp.solver_cfg.nconmax = 25
-        self.sim.physics.default = newton_mjwarp
+        # Solver buffers (njmax/nconmax) are left at the base task's defaults (1000/300). The small values used by
+        # ANYmal's flat config (60/25) overflow with Trotter's many mesh colliders and the solver drops constraints.
         camera = self.sim.visualizer_cfgs.cameras[0]
         camera.eye = (0.7, -0.9, 0.45)
         camera.lookat = (0.0, 0.0, 0.1)
