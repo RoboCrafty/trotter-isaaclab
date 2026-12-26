@@ -34,6 +34,9 @@ from .terrain import TROTTER_ROUGH_TERRAINS_CFG
 VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
 
+VISIBLE_ENVS = 16
+"""How many robots the viewer draws. Training still uses all of them."""
+
 # Prim paths inside one environment. The converted USD nests every body under the previous one.
 ROBOT = "{ENV_REGEX_NS}/Robot"
 BASE_BODY = "base_link"
@@ -100,6 +103,8 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         camera.lookat = (0.0, 0.0, 0.1)
         # browser viewer (--viz viser) listens on VISER_PORT; forward it with: ssh -N -L 8081:127.0.0.1:8081 <host>
         self.sim.visualizer_cfgs.backend = MultiBackendVisualizerCfg(viser=ViserBackendCfg(port=VISER_PORT))
+        # draw only the first few robots; the default (None) draws all of them, which makes the viewer lag at 4096 envs
+        self.sim.visualizer_cfgs.max_visible_envs = VISIBLE_ENVS
 
         # --- actions: servo position targets around the standing pose ---
         self.actions.joint_pos.scale = 0.25
