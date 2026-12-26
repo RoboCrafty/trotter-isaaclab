@@ -29,7 +29,7 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
-VISER_PORT = 8082
+VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
 
 # Prim paths inside one environment. The converted USD nests every body under the previous one.
@@ -96,7 +96,7 @@ class TrotterFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
         camera = self.sim.visualizer_cfgs.cameras[0]
         camera.eye = (0.7, -0.9, 0.45)
         camera.lookat = (0.0, 0.0, 0.1)
-        # browser viewer (--viz viser) listens on VISER_PORT; forward it with: ssh -N -L 8082:127.0.0.1:8082 <host>
+        # browser viewer (--viz viser) listens on VISER_PORT; forward it with: ssh -N -L 8081:127.0.0.1:8081 <host>
         self.sim.visualizer_cfgs.backend = MultiBackendVisualizerCfg(viser=ViserBackendCfg(port=VISER_PORT))
 
         # --- actions: servo position targets around the standing pose ---
