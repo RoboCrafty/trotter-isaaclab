@@ -29,6 +29,22 @@ from isaaclab.assets import ArticulationCfg
 TROTTER_USD_PATH = str(Path(__file__).resolve().parents[3] / "trotter_description" / "isaac" / "robot" / "robot.usda")
 """USD converted from ``trotter_description/robot.xml`` with Isaac Lab's MJCF importer."""
 
+FOOT_SOLE_POINTS = {
+    "lower_leg_link": (
+        (0.1486, 0.0187, -0.0339),
+        (0.1486, 0.0187, 0.0),
+        (0.1373, -0.0332, -0.0321),
+        (0.1373, -0.0332, -0.0018),
+    ),
+    "lower_leg_link_2": (
+        (0.0187, -0.1481, -0.0009),
+        (0.0187, -0.1481, 0.033),
+        (-0.0332, -0.1368, 0.0009),
+        (-0.0332, -0.1368, 0.0312),
+    ),
+}
+"""Corners of each sole [m] in its lower-leg body frame, taken from ``feet.stl``. There is no foot body."""
+
 ##
 # Servo model: Feetech STS3215 @ 7.4 V
 ##

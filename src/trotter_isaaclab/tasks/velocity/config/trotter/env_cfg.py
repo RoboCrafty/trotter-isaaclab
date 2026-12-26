@@ -14,6 +14,7 @@ import math
 
 from isaaclab_visualizers.viser import ViserBackendCfg
 
+from isaaclab.managers import CurriculumTermCfg as CurrTerm
 from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationGroupCfg as ObsGroup
 from isaaclab.managers import ObservationTermCfg as ObsTerm
@@ -29,7 +30,21 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
+from .rewards import feet_slide_sole, feet_swing_clearance
 from .terrain import TROTTER_ROUGH_TERRAINS_CFG
+
+# --- walking style (see the rewards in TrotterRoughEnvCfg) ---
+FOOT_CLEARANCE = 0.03
+"""Swing foot height above the stance foot that earns the full clearance reward [m]. Stairs go up to 4 cm."""
+
+STEP_TIME = 0.3
+"""Single-stance duration that earns the full air-time reward [s]. Natural step time scaled to Trotter's size
+(about 0.3 s from leg-length scaling of human walking; ANYmal-sized defaults give shorter, faster steps)."""
+
+STEPS_PER_ITERATION = 24  # must match num_steps_per_env in the PPO config
+RAMP_ITERATIONS = 1500
+RAMP_STEPS = RAMP_ITERATIONS * STEPS_PER_ITERATION
+"""The new, stricter rewards are phased in linearly over this many environment steps, from the start of a run."""
 
 VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
@@ -127,6 +142,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         r.dof_torques_l2.weight = -0.005  # torques here are ~0.5 N.m, not ~50
         r.action_rate_l2.weight = -0.02
         r.undesired_contacts = None
+        # ramped from 0.2 s to STEP_TIME: longer single stance means fewer, longer steps
         r.feet_air_time = RewTerm(
             func=mdp.feet_air_time_positive_biped,
             weight=1.0,
@@ -136,12 +152,35 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "threshold": 0.2,
             },
         )
+        # weight ramped from -0.1 to -1.0
         r.feet_slide = RewTerm(
-            func=mdp.feet_slide,
+            func=feet_slide_sole,
             weight=-0.1,
             params={
                 "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
                 "asset_cfg": SceneEntityCfg("robot", body_names=FOOT_BODIES),
+            },
+        )
+        # weight ramped from 0.01 to 0.5 (a term with weight 0 is never evaluated)
+        r.feet_clearance = RewTerm(
+            func=feet_swing_clearance,
+            weight=0.01,
+            params={
+                "command_name": "base_velocity",
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
+                "asset_cfg": SceneEntityCfg("robot", body_names=FOOT_BODIES),
+                "target_height": FOOT_CLEARANCE,
+            },
+        )
+        # costs each step shorter than STEP_TIME, at touchdown. Raising the threshold above cannot do that while
+        # swings are far shorter than it. Fires once per step, hence the large weight (ramped from 0.01 to 8).
+        r.feet_short_steps = RewTerm(
+            func=mdp.feet_air_time,
+            weight=0.01,
+            params={
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
+                "command_name": "base_velocity",
+                "threshold": STEP_TIME,
             },
         )
         r.joint_deviation_hip_roll = RewTerm(
@@ -150,6 +189,27 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_hip_.*"])},
         )
         r.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-20.0)
+
+        # --- curriculum: phase in the stricter walking-style rewards so training does not collapse ---
+        def ramp(address: str, start: float, end: float) -> CurrTerm:
+            return CurrTerm(
+                func=mdp.modify_term_cfg,
+                params={
+                    "address": address,
+                    "modify_fn": mdp.set_value_linearly,
+                    "modify_params": {
+                        "initial_value": start,
+                        "final_value": end,
+                        "start_step": 0,
+                        "end_step": RAMP_STEPS,
+                    },
+                },
+            )
+
+        self.curriculum.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0)
+        self.curriculum.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5)
+        self.curriculum.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME)
+        self.curriculum.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 8.0)
 
         # --- terminations: the base touching the ground ends the episode ---
         self.terminations.base_contact.params["sensor_cfg"].body_names = [BASE_BODY]
