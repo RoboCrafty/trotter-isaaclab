@@ -105,7 +105,7 @@ class TrotterFlatEnvCfg(LocomotionVelocityRoughEnvCfg):
         # --- commands: a small, slow robot ---
         cmd = self.commands.base_velocity
         cmd.heading_command = False
-        cmd.rel_standing_envs = 0.1
+        cmd.rel_standing_envs = 0.02  # fraction of envs told to stand still (Isaac Lab default)
         cmd.ranges.lin_vel_x = (-0.3, 0.3)
         cmd.ranges.lin_vel_y = (-0.2, 0.2)
         cmd.ranges.ang_vel_z = (-0.8, 0.8)
