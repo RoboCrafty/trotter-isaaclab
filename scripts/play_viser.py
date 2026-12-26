@@ -24,6 +24,10 @@ import time
 
 import torch
 
+# Register the tasks: Isaac Lab's own tasks and this project's (the `isaaclab` command does this for you).
+import isaaclab_tasks  # noqa: F401
+import trotter_isaaclab.tasks  # noqa: F401
+
 # Importing the play backend gives access to the same helpers `isaaclab play` uses.
 from isaaclab_rl.entrypoints.backends import play_rsl_rl as P
 
