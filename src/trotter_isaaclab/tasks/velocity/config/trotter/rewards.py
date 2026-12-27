@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.managers import ManagerTermBase, RewardTermCfg, SceneEntityCfg
+from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils.math import quat_apply
 
 from trotter_isaaclab.assets.trotter import FOOT_SOLE_POINTS
@@ -45,43 +45,6 @@ def _sole_state(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: S
     lin_vel = asset.data.body_link_lin_vel_w.torch[:, asset_cfg.body_ids].unsqueeze(2)
     ang_vel = asset.data.body_link_ang_vel_w.torch[:, asset_cfg.body_ids].unsqueeze(2).expand_as(offset)
     return body_pos + offset, lin_vel + torch.cross(ang_vel, offset, dim=-1)
-
-
-class velocity_tracking_avg(ManagerTermBase):
-    """Velocity tracking judged on the average of the last ``window_s`` seconds, not on the current instant.
-
-    Rocking or twisting back and forth averages to zero, so it no longer counts as moving. With ``std`` this is
-    the usual ``exp(-error² / std²)`` reward; without it, the plain error, for use as a penalty.
-    ``axis`` is ``"xy"`` (linear velocity) or ``"yaw"`` (turn rate).
-    """
-
-    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
-        super().__init__(cfg, env)
-        steps = round(cfg.params["window_s"] / env.step_dt)
-        size = 2 if cfg.params["axis"] == "xy" else 1
-        self._history = torch.zeros(env.num_envs, steps, size, device=env.device)
-        self._count = torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
-
-    def reset(self, env_ids=None):
-        env_ids = slice(None) if env_ids is None else env_ids
-        self._history[env_ids] = 0.0
-        self._count[env_ids] = 0
-
-    def __call__(
-        self, env: ManagerBasedRLEnv, command_name: str, axis: str, window_s: float, std: float | None = None
-    ) -> torch.Tensor:
-        data = env.scene["robot"].data
-        velocity = data.root_lin_vel_b.torch[:, :2] if axis == "xy" else data.root_ang_vel_b.torch[:, 2:3]
-        steps = self._history.shape[1]
-        self._history[torch.arange(env.num_envs, device=env.device), self._count % steps] = velocity
-        self._count += 1
-        # early in an episode, average over what there is
-        average = self._history.sum(dim=1) / self._count.clamp(max=steps).unsqueeze(1)
-
-        command = env.command_manager.get_command(command_name)
-        target = command[:, :2] if axis == "xy" else command[:, 2:3]
-        error = torch.linalg.norm(target - average, dim=1)
-        return error if std is None else torch.exp(-((error / std) ** 2))
 
 
 def feet_slide_sole(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: SceneEntityCfg) -> torch.Tensor:
