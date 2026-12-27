@@ -6,7 +6,7 @@ Starts from Isaac Lab's stock locomotion velocity task and changes only what dif
 
 * The policy only sees what Trotter's IMU can measure: angular velocity and linear acceleration. There is
   no base linear velocity. The (simulation-only) critic still gets it as a privileged observation.
-* Commands reach the servos up to 40 ms late, and the IMU and joint readings are noisy.
+* Commands reach the servos up to 20 ms late, and the IMU and joint readings are noisy.
 * Biped rewards, small command ranges, and gentler pushes: the robot weighs about 1.2 kg.
 """
 
@@ -72,8 +72,9 @@ FOOT_TILT_LIMIT = math.radians(10.0)
 COMMAND_LIMITS = {"lin_vel_x": (0.3, 0.4), "lin_vel_y": (0.2, 0.4), "ang_vel_z": (0.8, 1.0)}
 """Largest commanded speed in either direction [m/s, m/s, rad/s]: (at the start of a run, after the ramp)."""
 
-MAX_DELAY_STEPS = 8
-"""Largest command delay after the ramp, in physics steps of 5 ms: 40 ms. Each episode draws from 0 to this."""
+MAX_DELAY_STEPS = 4
+"""Largest command delay after the ramp, in physics steps of 5 ms: 20 ms. Each episode draws from 0 to this.
+Raise it in small steps (5, then 6) only once the policy is steady at the current value."""
 
 VISIBLE_ENVS = 16
 """How many robots the viewer draws. Training still uses all of them."""
@@ -88,8 +89,8 @@ FOOT_BODIES = "lower_leg_link.*"  # lower_leg_link and lower_leg_link_2: the fee
 class TrotterPolicyObsCfg(ObsGroup):
     """What the real robot can measure (and nothing else)."""
 
-    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.1, n_max=0.1))
-    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.5, n_max=0.5))
+    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.05, n_max=0.05))
+    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.2, n_max=0.2))
     velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
     joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
     joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.05, n_max=0.05))
@@ -153,7 +154,6 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             joint_names=[".*"],
             scale=0.25,
             use_default_offset=True,
-            buffer_length=MAX_DELAY_STEPS,
         )
 
         # --- commands: a small, slow robot ---

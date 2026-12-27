@@ -26,8 +26,12 @@ class DelayedJointPositionAction(JointPositionAction):
         ids = torch.arange(self.num_envs, device=self.device)[slice(None) if env_ids is None else env_ids]
         # max_delay is read here so that a curriculum can raise it during training
         lags = torch.randint(0, round(self.cfg.max_delay) + 1, (len(ids),), dtype=torch.int, device=self.device)
-        self._delay.set_time_lag(lags, ids)
+        self.set_delay(lags, ids)
         self._delay.reset(ids)
+
+    def set_delay(self, steps: torch.Tensor, env_ids: torch.Tensor):
+        """Give these robots a fixed delay [physics steps] until their next reset."""
+        self._delay.set_time_lag(steps, env_ids)
 
     def apply_actions(self):  # called every physics step
         target = self._delay.compute(self.processed_actions)

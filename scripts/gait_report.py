@@ -9,6 +9,9 @@ side views walking forward and backward, and a view from behind stepping left. R
 
 The picture is saved next to the checkpoint as ``gait_<name>.png`` (change with ``--output``). A checkpoint
 trained with older code (different observations) needs that code first on ``PYTHONPATH``.
+
+With ``--delay_test`` it instead checks how late commands may arrive before the robot gets unsteady, standing and
+walking, with the training's sensor noise.
 """
 
 import argparse
@@ -24,6 +27,7 @@ from isaaclab_rl.entrypoints.backends import play_rsl_rl as P
 
 # Register the tasks: Isaac Lab's own tasks and this project's (the `isaaclab` command does this for you).
 import isaaclab_tasks  # noqa: F401
+from isaaclab_tasks.core.velocity import mdp
 
 import trotter_isaaclab.tasks  # noqa: F401
 from trotter_isaaclab.assets.trotter import FOOT_SOLE_POINTS
@@ -45,6 +49,43 @@ STEPS, SETTLE_STEPS = 400, 100
 # (right, left). The bodies are named after the opposite side of the joints they carry.
 FEET = ("lower_leg_link_2", "lower_leg_link")
 LEGS = (("hip_left", "ac1_2", "lower_leg_link_2"), ("hip_right", "ac2", "lower_leg_link"))
+DELAY_STEPS = (0, 2, 4, 5, 6, 8)  # command delays for --delay_test [physics steps of 5 ms]
+
+
+def delay_test(env, policy) -> None:
+    """For each delay, eight robots stand and eight walk forward, after a small push."""
+    task = env.unwrapped
+    robot = task.scene["robot"]
+    command = task.command_manager.get_term("base_velocity")
+    action = task.action_manager.get_term("joint_pos")
+    envs = torch.arange(task.num_envs, device=task.device)
+    delays = torch.tensor(DELAY_STEPS, device=task.device, dtype=torch.int).repeat_interleave(16)
+    walking = envs % 16 >= 8
+    want = torch.zeros(task.num_envs, 3, device=task.device)
+    want[walking, 0] = 0.2
+    mdp.push_by_setting_velocity(task, envs, velocity_range={"x": (0.08, 0.08), "roll": (0.3, 0.3)})
+    obs = env.get_observations()
+    falls, turn, speed = torch.zeros(task.num_envs, device=task.device), [], []
+    for step in range(STEPS):
+        with torch.inference_mode():
+            action.set_delay(delays, envs)  # a reset would draw a new one
+            command.vel_command_b[:] = want
+            obs, _, dones, _ = env.step(policy(obs))
+            policy.reset(dones)
+        if step >= SETTLE_STEPS:
+            falls += task.termination_manager.get_term("base_contact").float()
+            turn.append(robot.data.root_ang_vel_b.torch.norm(dim=1).clone())
+            speed.append(robot.data.root_lin_vel_b.torch[:, 0].clone())
+    per_minute = falls / ((STEPS - SETTLE_STEPS) * task.step_dt) * 60
+    turn, speed = torch.stack(turn).mean(0), torch.stack(speed).mean(0)
+    print("delay   standing: wobble[rad/s]  falls/min   walking 0.2 m/s: speed  falls/min")
+    for i, steps in enumerate(DELAY_STEPS):
+        stand, walk = (envs // 16 == i) & ~walking, (envs // 16 == i) & walking
+        steady = per_minute[stand | walk].mean() < 1.0 and turn[stand].mean() < 1.0
+        print(
+            f"{steps * 5:3d} ms  {turn[stand].mean():23.2f}  {per_minute[stand].mean():9.1f}"
+            f"  {speed[walk].mean():22.2f}  {per_minute[walk].mean():9.1f}   {'steady' if steady else 'UNSTEADY'}"
+        )
 
 
 def record(env, policy) -> dict[str, torch.Tensor]:
@@ -151,6 +192,7 @@ def draw(motion: dict[str, torch.Tensor], path: Path, title: str, dt: float) -> 
 def main() -> None:
     own = argparse.ArgumentParser(add_help=False)
     own.add_argument("--output", type=Path, default=None)
+    own.add_argument("--delay_test", action="store_true")
     own_args, rest = own.parse_known_args(sys.argv[1:])
     if "--task" not in rest:
         rest += ["--task", "Trotter-Velocity-Flat-v0"]
@@ -166,6 +208,9 @@ def main() -> None:
         agent_cfg = P.cli_args.update_rsl_rl_cfg(agent_cfg, args)
         P.apply_env_overrides(args, env_cfg)
         env_cfg.scene.num_envs = ENVS_PER_COMMAND * len(COMMANDS)
+        if own_args.delay_test:
+            env_cfg.scene.num_envs = 16 * len(DELAY_STEPS)
+            env_cfg.observations.policy.enable_corruption = True
         env_cfg.seed = agent_cfg.seed
         P.configure_rsl_rl_env_cfg(env_cfg, agent_cfg, inference=True)
         env = P.create_isaaclab_env(args.task, env_cfg, args, convert_marl_to_single_agent=False)
@@ -173,11 +218,15 @@ def main() -> None:
         runner = P.create_rsl_rl_runner(env, agent_cfg, inference=True)
         runner.load(str(checkpoint), map_location=agent_cfg.device)
         task = env.unwrapped
-        motion = record(env, runner.get_inference_policy(device=task.device))
-        report(motion, task.scene["robot"].joint_names, task.step_dt)
-        output = own_args.output or checkpoint.with_name(f"gait_{checkpoint.stem}.png")
-        draw(motion, output, f"{checkpoint.parent.name}/{checkpoint.name}", task.step_dt)
-        print(f"picture: {output}")
+        policy = runner.get_inference_policy(device=task.device)
+        if own_args.delay_test:
+            delay_test(env, policy)
+        else:
+            motion = record(env, policy)
+            report(motion, task.scene["robot"].joint_names, task.step_dt)
+            output = own_args.output or checkpoint.with_name(f"gait_{checkpoint.stem}.png")
+            draw(motion, output, f"{checkpoint.parent.name}/{checkpoint.name}", task.step_dt)
+            print(f"picture: {output}")
         env.close()
 
 
