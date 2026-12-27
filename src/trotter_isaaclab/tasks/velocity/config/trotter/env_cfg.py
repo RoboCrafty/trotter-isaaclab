@@ -37,7 +37,6 @@ from .rewards import (
     feet_tilted,
     feet_too_close,
     joint_bent_too_far,
-    short_steps,
     stand_posture,
     velocity_error,
 )
@@ -189,10 +188,11 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         r.dof_torques_l2.weight = -0.005  # torques here are ~0.5 N.m, not ~50
         r.action_rate_l2.weight = -0.02
         r.undesired_contacts = None
-        # ramped from 0.2 s to STEP_TIME: longer single stance means fewer, longer steps
+        # pays for time on one foot, up to the threshold (ramped from 0.2 s to STEP_TIME). This is what makes
+        # steps longer: fining short steps instead made a learning robot stop stepping altogether.
         r.feet_air_time = RewTerm(
             func=mdp.feet_air_time_positive_biped,
-            weight=1.0,
+            weight=2.5,
             params={
                 "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
                 "command_name": "base_velocity",
@@ -217,17 +217,6 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
                 "asset_cfg": SceneEntityCfg("robot", body_names=FOOT_BODIES),
                 "target_height": FOOT_CLEARANCE,
-            },
-        )
-        # costs each step shorter than STEP_TIME, at touchdown. Raising the threshold above cannot do that while
-        # swings are far shorter than it. Fires once per step, hence the large weight (ramped from 0.01 to 8).
-        r.feet_short_steps = RewTerm(
-            func=short_steps,
-            weight=0.01,
-            params={
-                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
-                "command_name": "base_velocity",
-                "threshold": STEP_TIME,
             },
         )
         r.joint_deviation_hip_roll = RewTerm(
@@ -295,7 +284,6 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         c.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0, STEP_RAMP)
         c.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5, STEP_RAMP)
         c.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME, STEP_RAMP)
-        c.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 8.0, STEP_RAMP)
         c.feet_spacing_ramp = ramp("rewards.feet_too_close.weight", -0.5, -5.0, POSTURE_RAMP)
         c.thigh_bend_ramp = ramp("rewards.thigh_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
         c.knee_bend_ramp = ramp("rewards.knee_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)

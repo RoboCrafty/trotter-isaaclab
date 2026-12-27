@@ -65,16 +65,6 @@ def _moving(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     return torch.linalg.norm(env.command_manager.get_command(command_name), dim=1) > 0.1
 
 
-def short_steps(
-    env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg, threshold: float
-) -> torch.Tensor:
-    """``mdp.feet_air_time``, but steps taken while turning on the spot count too."""
-    contact_sensor = env.scene.sensors[sensor_cfg.name]
-    first_contact = contact_sensor.compute_first_contact(env.step_dt).torch[:, sensor_cfg.body_ids]
-    air_time = contact_sensor.data.last_air_time.torch[:, sensor_cfg.body_ids]
-    return torch.sum((air_time - threshold) * first_contact, dim=1) * _moving(env, command_name)
-
-
 def stand_posture(env: ManagerBasedRLEnv, command_name: str, asset_cfg: SceneEntityCfg) -> torch.Tensor:
     """Penalize leaving the standing pose, only while told to stand still."""
     asset = env.scene[asset_cfg.name]
