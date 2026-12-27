@@ -47,6 +47,41 @@ def _sole_state(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: S
     return body_pos + offset, lin_vel + torch.cross(ang_vel, offset, dim=-1)
 
 
+def _moving(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """True where the robot is told to move or to turn."""
+    return torch.linalg.norm(env.command_manager.get_command(command_name), dim=1) > 0.1
+
+
+def short_steps(
+    env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg, threshold: float
+) -> torch.Tensor:
+    """``mdp.feet_air_time``, but steps taken while turning on the spot count too."""
+    contact_sensor = env.scene.sensors[sensor_cfg.name]
+    first_contact = contact_sensor.compute_first_contact(env.step_dt).torch[:, sensor_cfg.body_ids]
+    air_time = contact_sensor.data.last_air_time.torch[:, sensor_cfg.body_ids]
+    return torch.sum((air_time - threshold) * first_contact, dim=1) * _moving(env, command_name)
+
+
+def stand_posture(env: ManagerBasedRLEnv, command_name: str, asset_cfg: SceneEntityCfg) -> torch.Tensor:
+    """Penalize leaving the standing pose, only while told to stand still."""
+    asset = env.scene[asset_cfg.name]
+    angle = asset.data.joint_pos.torch - asset.data.default_joint_pos.torch
+    return angle[:, asset_cfg.joint_ids].abs().sum(dim=1) * ~_moving(env, command_name)
+
+
+def feet_tilted(
+    env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: SceneEntityCfg, tolerance: float
+) -> torch.Tensor:
+    """Penalize a sole on the ground for being more than ``tolerance`` [rad] from level. Free while in the air."""
+    contact_sensor = env.scene.sensors[sensor_cfg.name]
+    in_contact = contact_sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0
+    sole = _sole_state(env, sensor_cfg, asset_cfg)[0]
+    # normal of the sole, from two of its edges
+    normal = torch.cross(sole[..., 2, :] - sole[..., 0, :], sole[..., 1, :] - sole[..., 0, :], dim=-1)
+    tilt = torch.acos((normal[..., 2].abs() / normal.norm(dim=-1)).clamp(max=1.0))
+    return torch.sum((tilt - tolerance).clamp(min=0.0) * in_contact, dim=1)
+
+
 def feet_too_close(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, min_spacing: float) -> torch.Tensor:
     """Penalize the feet for being less than ``min_spacing`` [m] apart sideways, or crossed.
 
@@ -95,7 +130,7 @@ def feet_swing_clearance(
     A foot's height is that of its lowest sole point. The swing foot is measured relative to the stance foot,
     not the world, because the policy is blind and the terrain is not flat. The reward is 0 to 1:
     ``clamp(swing_z - stance_z, 0, target_height) / target_height``, and only while exactly one foot touches
-    the ground and the commanded speed is above 0.1 m/s.
+    the ground and it is told to move or turn.
     """
     contact_sensor = env.scene.sensors[sensor_cfg.name]
     in_contact = contact_sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0  # (N, 2)
@@ -107,5 +142,4 @@ def feet_swing_clearance(
     clearance = (swing_z - stance_z).clamp(min=0.0, max=target_height) / target_height
 
     single_stance = in_contact.sum(dim=1) == 1
-    moving = torch.linalg.norm(env.command_manager.get_command(command_name)[:, :2], dim=1) > 0.1
-    return clearance * single_stance * moving
+    return clearance * single_stance * _moving(env, command_name)

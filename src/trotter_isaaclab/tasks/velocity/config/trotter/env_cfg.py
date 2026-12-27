@@ -30,7 +30,15 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
-from .rewards import feet_slide_sole, feet_swing_clearance, feet_too_close, joint_bent_too_far
+from .rewards import (
+    feet_slide_sole,
+    feet_swing_clearance,
+    feet_tilted,
+    feet_too_close,
+    joint_bent_too_far,
+    short_steps,
+    stand_posture,
+)
 from .terrain import TROTTER_ROUGH_TERRAINS_CFG
 
 # --- walking style (see the rewards in TrotterRoughEnvCfg) ---
@@ -56,6 +64,12 @@ MIN_FOOT_SPACING = 0.10
 THIGH_LIMIT = math.radians(35.0)
 KNEE_LIMIT = math.radians(55.0)
 """Largest thigh and knee angles from the standing pose before it costs [rad]."""
+
+FOOT_TILT_LIMIT = math.radians(10.0)
+"""Tilt of a sole on the ground before it costs [rad]. There is no ankle, so this also limits how far the shin leans."""
+
+COMMAND_LIMITS = {"lin_vel_x": (0.3, 0.4), "lin_vel_y": (0.2, 0.4), "ang_vel_z": (0.8, 1.0)}
+"""Largest commanded speed in either direction [m/s, m/s, rad/s]: (at the start of a run, after the ramp)."""
 
 VISIBLE_ENVS = 16
 """How many robots the viewer draws. Training still uses all of them."""
@@ -135,10 +149,10 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         # --- commands: a small, slow robot ---
         cmd = self.commands.base_velocity
         cmd.heading_command = False
-        cmd.rel_standing_envs = 0.02  # fraction of envs told to stand still (Isaac Lab default)
-        cmd.ranges.lin_vel_x = (-0.3, 0.3)
-        cmd.ranges.lin_vel_y = (-0.2, 0.2)
-        cmd.ranges.ang_vel_z = (-0.8, 0.8)
+        cmd.rel_standing_envs = 0.1  # fraction of envs told to stand still, so standing gets practiced
+        cmd.ranges.lin_vel_x, cmd.ranges.lin_vel_y, cmd.ranges.ang_vel_z = [
+            (-start, start) for start, _ in COMMAND_LIMITS.values()
+        ]
 
         # --- rewards: biped version of the stock set ---
         r = self.rewards
@@ -183,7 +197,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         # costs each step shorter than STEP_TIME, at touchdown. Raising the threshold above cannot do that while
         # swings are far shorter than it. Fires once per step, hence the large weight (ramped from 0.01 to 8).
         r.feet_short_steps = RewTerm(
-            func=mdp.feet_air_time,
+            func=short_steps,
             weight=0.01,
             params={
                 "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
@@ -218,6 +232,21 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             weight=-0.1,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_knee_.*"]), "limit": KNEE_LIMIT},
         )
+        # weights ramped from -0.05 to -0.5 and from -0.1 to -1
+        r.stand_posture = RewTerm(
+            func=stand_posture,
+            weight=-0.05,
+            params={"command_name": "base_velocity", "asset_cfg": SceneEntityCfg("robot")},
+        )
+        r.feet_tilted = RewTerm(
+            func=feet_tilted,
+            weight=-0.1,
+            params={
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
+                "asset_cfg": SceneEntityCfg("robot", body_names=FOOT_BODIES),
+                "tolerance": FOOT_TILT_LIMIT,
+            },
+        )
         r.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-20.0)
 
         # --- curriculum: phase in the stricter walking-style rewards so training does not collapse ---
@@ -243,6 +272,12 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.curriculum.feet_spacing_ramp = ramp("rewards.feet_too_close.weight", -0.5, -5.0)
         self.curriculum.thigh_bend_ramp = ramp("rewards.thigh_bent_too_far.weight", -0.1, -1.0)
         self.curriculum.knee_bend_ramp = ramp("rewards.knee_bent_too_far.weight", -0.1, -1.0)
+        self.curriculum.stand_posture_ramp = ramp("rewards.stand_posture.weight", -0.05, -0.5)
+        self.curriculum.flat_feet_ramp = ramp("rewards.feet_tilted.weight", -0.1, -1.0)
+        for axis, (start, end) in COMMAND_LIMITS.items():
+            for i, sign in enumerate((-1.0, 1.0)):
+                address = f"commands.base_velocity.ranges.{axis}[{i}]"
+                setattr(self.curriculum, f"{axis}_{i}", ramp(address, sign * start, sign * end))
 
         # --- terminations: the base touching the ground ends the episode ---
         self.terminations.base_contact.params["sensor_cfg"].body_names = [BASE_BODY]
@@ -268,6 +303,14 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
     def play_mode(self):
         super().play_mode()
         self.scene.num_envs = 16
+        # play with the final command limits (the ramp would start again from the narrow ones)
+        cmd = self.commands.base_velocity
+        cmd.ranges.lin_vel_x, cmd.ranges.lin_vel_y, cmd.ranges.ang_vel_z = [
+            (-end, end) for _, end in COMMAND_LIMITS.values()
+        ]
+        for axis in COMMAND_LIMITS:
+            for i in range(2):
+                setattr(self.curriculum, f"{axis}_{i}", None)
 
 
 @configclass

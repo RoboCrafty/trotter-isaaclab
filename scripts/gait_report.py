@@ -32,6 +32,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 
 COMMANDS = {  # forward [m/s], left [m/s], turn left [rad/s]
+    "stand": (0.0, 0.0, 0.0),
     "forward": (0.2, 0.0, 0.0),
     "back": (-0.2, 0.0, 0.0),
     "left": (0.0, 0.15, 0.0),
@@ -92,7 +93,13 @@ def report(motion: dict[str, torch.Tensor], joint_names: list[str], dt: float) -
     contact = motion["contact"]
     height = motion["sole"][..., 2].amin(3)
     spacing = motion["sole"].mean(3)[:, :, 1, 1] - motion["sole"].mean(3)[:, :, 0, 1]
-    print("command     asked   got  steps/s/foot  swing[s]  lift[mm]  crossed  thigh/knee bend[deg]")
+    # angle of each sole from level, from two of its edges
+    sole = motion["sole"]
+    normal = torch.linalg.cross(sole[..., 2, :] - sole[..., 0, :], sole[..., 1, :] - sole[..., 0, :])
+    tilt = 57.3 * torch.acos((normal[..., 2].abs() / normal.norm(dim=-1)).clamp(max=1.0))
+    print(
+        "command     asked   got  steps/s/foot  swing[s]  lift[mm]  crossed  thigh/knee bend[deg]  foot tilt on ground"
+    )
     for i, (name, command) in enumerate(COMMANDS.items()):
         envs = range(ENVS_PER_COMMAND * i, ENVS_PER_COMMAND * (i + 1))
         axis = 0 if command[0] else 1 if command[1] else 2
@@ -116,7 +123,7 @@ def report(motion: dict[str, torch.Tensor], joint_names: list[str], dt: float) -
         print(
             f"{name:11s} {command[axis]:+.2f} {motion['velocity'][:, list(envs), axis].mean():+.2f}"
             f"  {rate:12.1f}  {swing:8.2f}  {1000 * lift:8.0f}  {(spacing[:, list(envs)] < 0).float().mean():6.0%}"
-            f"  {thigh:9.0f} / {knee:.0f}"
+            f"  {thigh:9.0f} / {knee:<8.0f}  {tilt[:, list(envs)][contact[:, list(envs)]].mean():9.0f}"
         )
 
 
