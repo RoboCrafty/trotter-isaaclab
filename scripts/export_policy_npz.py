@@ -25,6 +25,7 @@ JOINTS = ["thigh_right", "hip_right", "knee_right", "thigh_left", "hip_left", "k
 ACTION_SCALE = 0.25  # target = ACTION_SCALE * action [rad] around the standing pose (all joints 0)
 POLICY_DT = 0.02  # decimation 4 x 0.005 s
 NORM_EPS = 1.0e-2  # rsl_rl EmpiricalNormalization
+CLIP_ACTIONS = 4.0  # as in rsl_rl_ppo_cfg.py; the Pi limits its outputs to this
 
 
 def main():
@@ -51,7 +52,7 @@ def main():
     w[0] = w[0] * scale
 
     meta = {"checkpoint": os.path.basename(a.checkpoint), "n_layers": len(w), "activation": "elu",
-            "clip_actions": None, "joints": JOINTS, "layout": layout, "action_scale": ACTION_SCALE,
+            "clip_actions": CLIP_ACTIONS, "joints": JOINTS, "layout": layout, "action_scale": ACTION_SCALE,
             "policy_dt": POLICY_DT, "note": "Isaac Lab / rsl_rl, obs normalisation folded into layer 0"}
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     np.savez(a.out, meta=json.dumps(meta), **{f"w{i}": x.astype(np.float32) for i, x in enumerate(w)},

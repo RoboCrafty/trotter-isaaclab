@@ -98,8 +98,9 @@ FOOT_BODIES = "lower_leg_link.*"  # lower_leg_link and lower_leg_link_2: the fee
 class TrotterPolicyObsCfg(ObsGroup):
     """What the real robot can measure (and nothing else)."""
 
-    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.05, n_max=0.05), history_length=HISTORY)
-    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.2, n_max=0.2), history_length=HISTORY)
+    # the noise is far more than the sensor's own: on the robot, the servos shake it by several m/s^2
+    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.5, n_max=0.5), history_length=HISTORY)
+    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-5.0, n_max=5.0), history_length=HISTORY)
     velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
     joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01), history_length=HISTORY)
     joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.05, n_max=0.05), history_length=HISTORY)
@@ -186,7 +187,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         r.ang_vel_error = RewTerm(
             func=velocity_error, weight=-0.5, params={"command_name": "base_velocity", "axis": "yaw"}
         )
-        r.flat_orientation_l2.weight = -2.0
+        r.flat_orientation_l2.weight = -4.0
         r.dof_torques_l2.weight = -0.005  # torques here are ~0.5 N.m, not ~50
         r.action_rate_l2.weight = -0.02
         r.undesired_contacts = None
@@ -210,7 +211,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "asset_cfg": SceneEntityCfg("robot", body_names=FOOT_BODIES),
             },
         )
-        # weight ramped from 0.01 to 0.5 (a term with weight 0 is never evaluated)
+        # weight ramped from 0.01 to 1.5 (a term with weight 0 is never evaluated)
         r.feet_clearance = RewTerm(
             func=feet_swing_clearance,
             weight=0.01,
@@ -226,7 +227,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             weight=-0.1,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_hip_.*"])},
         )
-        # costs each step shorter than STEP_TIME (ramped from 0.01 to 4), only once it walks: see short_steps
+        # costs each step shorter than STEP_TIME (ramped from 0.01 to 8), only once it walks: see short_steps
         r.feet_short_steps = RewTerm(
             func=short_steps,
             weight=0.01,
@@ -258,7 +259,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             weight=-0.1,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_knee_.*"]), "limit": KNEE_LIMIT},
         )
-        # weights ramped from -0.05 to -0.5 and from -0.1 to -1
+        # weights ramped from -0.05 to -0.5 and from -0.1 to -2
         r.stand_posture = RewTerm(
             func=stand_posture,
             weight=-0.05,
@@ -294,14 +295,14 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         c = self.curriculum
         c.command_delay_ramp = ramp("actions.joint_pos.max_delay", 0.0, MAX_DELAY_STEPS, DELAY_RAMP)
         c.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0, STEP_RAMP)
-        c.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5, STEP_RAMP)
+        c.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 1.5, STEP_RAMP)
         c.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME, STEP_RAMP)
-        c.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 4.0, SHORT_STEP_RAMP)
+        c.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 8.0, SHORT_STEP_RAMP)
         c.feet_spacing_ramp = ramp("rewards.feet_too_close.weight", -0.5, -5.0, POSTURE_RAMP)
         c.thigh_bend_ramp = ramp("rewards.thigh_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
         c.knee_bend_ramp = ramp("rewards.knee_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
         c.stand_posture_ramp = ramp("rewards.stand_posture.weight", -0.05, -0.5, POSTURE_RAMP)
-        c.flat_feet_ramp = ramp("rewards.feet_tilted.weight", -0.1, -1.0, POSTURE_RAMP)
+        c.flat_feet_ramp = ramp("rewards.feet_tilted.weight", -0.1, -2.0, POSTURE_RAMP)
         for axis, (start, end) in COMMAND_LIMITS.items():
             for i, sign in enumerate((-1.0, 1.0)):
                 address = f"commands.base_velocity.ranges.{axis}[{i}]"

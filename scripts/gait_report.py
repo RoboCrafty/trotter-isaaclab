@@ -11,7 +11,8 @@ The picture is saved next to the checkpoint as ``gait_<name>.png`` (change with 
 trained with older code (different observations) needs that code first on ``PYTHONPATH``.
 
 With ``--delay_test`` it instead checks how late commands may arrive before the robot gets unsteady, standing and
-walking, with the training's sensor noise.
+walking, with the training's sensor noise. With ``--shake_test`` it checks that shaky sensor readings, or being
+held off the ground, do not set the robot flailing.
 """
 
 import argparse
@@ -50,6 +51,60 @@ STEPS, SETTLE_STEPS = 400, 100
 FEET = ("lower_leg_link_2", "lower_leg_link")
 LEGS = (("hip_left", "ac1_2", "lower_leg_link_2"), ("hip_right", "ac2", "lower_leg_link"))
 DELAY_STEPS = (0, 2, 4, 5, 6, 8)  # command delays for --delay_test [physics steps of 5 ms]
+SHAKE_CASES = ("walking 0.2", "standing", "accel jolts +-10", "gyro shake +-1", "held in the air")
+
+
+def shake_test(env, policy) -> None:
+    """Sensor readings shaken harder than in training, and the robot held off the ground."""
+    task = env.unwrapped
+    robot = task.scene["robot"]
+    command = task.command_manager.get_term("base_velocity")
+    om = task.observation_manager
+    sizes = [d[0] for d in om.group_obs_term_dim["policy"]]
+    start = {name: sum(sizes[:i]) for i, name in enumerate(om.active_terms["policy"])}
+    size = dict(zip(om.active_terms["policy"], sizes, strict=True))
+    ids = torch.arange(task.num_envs, device=task.device)
+    case = ids // 8
+    want = torch.zeros(task.num_envs, 3, device=task.device)
+    want[case == 0, 0] = 0.2
+    held = ids[case == 4]
+    hold = robot.data.root_link_pose_w.torch[held].clone()
+    hold[:, 2] += 0.15
+    # extra noise on the sensor readings, carried along in their history
+    shaken = {"imu_lin_acc": (2, 10.0), "imu_ang_vel": (3, 1.0)}
+    noise = {n: torch.zeros(task.num_envs, size[n], device=task.device) for n in shaken}
+    obs = env.get_observations()
+    falls = torch.zeros(task.num_envs, device=task.device)
+    log = []
+    for step in range(STEPS):
+        with torch.inference_mode():
+            command.vel_command_b[:] = want
+            x = obs["policy"].clone()
+            for name, (which, amount) in shaken.items():
+                new = (torch.rand(task.num_envs, 3, device=task.device) * 2 - 1) * amount * (case == which)[:, None]
+                noise[name] = torch.cat([noise[name][:, 3:], new], 1)
+                x[:, start[name] : start[name] + size[name]] += noise[name]
+            shaken_obs = obs.clone()
+            shaken_obs["policy"] = x
+            robot.write_root_pose_to_sim_index(root_pose=hold, env_ids=held)
+            robot.write_root_velocity_to_sim_index(
+                root_velocity=torch.zeros(len(held), 6, device=task.device), env_ids=held
+            )
+            obs, _, dones, _ = env.step(policy(shaken_obs))
+            policy.reset(dones)
+        if step >= SETTLE_STEPS:
+            falls += task.termination_manager.get_term("base_contact").float()
+            log.append(
+                torch.stack(
+                    [robot.data.joint_vel.torch.abs().mean(1), robot.data.root_lin_vel_b.torch[:, 0]], 1
+                ).clone()
+            )
+    motion = torch.stack(log).mean(0)
+    per_minute = falls / ((STEPS - SETTLE_STEPS) * task.step_dt) * 60
+    print("case              joint speed[rad/s]  forward[m/s]  falls/min")
+    for i, name in enumerate(SHAKE_CASES):
+        m = motion[case == i].mean(0)
+        print(f"{name:17s} {m[0]:18.1f}  {m[1]:12.2f}  {per_minute[case == i].mean():9.1f}")
 
 
 def delay_test(env, policy) -> None:
@@ -205,6 +260,7 @@ def main() -> None:
     own = argparse.ArgumentParser(add_help=False)
     own.add_argument("--output", type=Path, default=None)
     own.add_argument("--delay_test", action="store_true")
+    own.add_argument("--shake_test", action="store_true")
     own_args, rest = own.parse_known_args(sys.argv[1:])
     if "--task" not in rest:
         rest += ["--task", "Trotter-Velocity-Flat-v0"]
@@ -223,6 +279,9 @@ def main() -> None:
         if own_args.delay_test:
             env_cfg.scene.num_envs = 16 * len(DELAY_STEPS)
             env_cfg.observations.policy.enable_corruption = True
+        if own_args.shake_test:
+            env_cfg.scene.num_envs = 8 * len(SHAKE_CASES)
+            env_cfg.observations.policy.enable_corruption = True
         env_cfg.seed = agent_cfg.seed
         P.configure_rsl_rl_env_cfg(env_cfg, agent_cfg, inference=True)
         env = P.create_isaaclab_env(args.task, env_cfg, args, convert_marl_to_single_agent=False)
@@ -233,6 +292,8 @@ def main() -> None:
         policy = runner.get_inference_policy(device=task.device)
         if own_args.delay_test:
             delay_test(env, policy)
+        elif own_args.shake_test:
+            shake_test(env, policy)
         else:
             motion = record(env, policy)
             report(motion, task.scene["robot"].joint_names, task.step_dt)

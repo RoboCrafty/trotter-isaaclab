@@ -13,6 +13,9 @@ class TrotterPPORunnerCfg(RslRlOnPolicyRunnerCfg):
     max_iterations = 1500
     save_interval = 50
     experiment_name = "trotter_velocity_flat"
+    # Outputs are limited to this (normal walking stays below 4): fed back as the last action, an unlimited output
+    # could grow without bound when the sensors read something unfamiliar. The Pi applies the same limit.
+    clip_actions = 4.0
     # Asymmetric actor-critic: only the critic sees the simulation-only base linear velocity.
     obs_groups = {"actor": ["policy"], "critic": ["policy", "critic"]}
     actor = RslRlMLPModelCfg(
