@@ -11,7 +11,7 @@ The registered tasks are:
 One row per training step, so that a good result can be found and repeated. Add a row when a run is worth
 remembering. Every run also saves its exact settings in `logs/rsl_rl/<experiment>/<run>/params/env.yaml`.
 
-### Best policy that copes with delay: `model_25650` (the one to try on the robot)
+### Best policy that copes with delay: `model_25650`
 
 Tag `best-walking-delay` is the code; `policies/trotter_rough_hist_delay_model_25650/` has the model, its settings
 and the Raspberry Pi export. It follows all commands in simulation, lifts its feet 5 to 6 cm, and is steady with
