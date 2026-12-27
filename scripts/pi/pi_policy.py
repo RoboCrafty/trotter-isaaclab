@@ -649,7 +649,7 @@ def main():
     segment = 0
     at_limit = 0
     last_imu_seq = -1
-
+    last_q, last_q_t = None, 0.0
     def pause(reason):
         nonlocal last_action, next_tick, segment
         torque_off(port)
@@ -715,7 +715,11 @@ def main():
                 pause(f"tilt {tilt:.0f} deg")
                 continue
             q = np.radians([st[n]["angle"] for n in NAMES])[P]  # policy joint order from here on
-            dq = np.array([st[n]["speed"] for n in NAMES])[P]
+            # Joint speed from the last two positions: the servos' own speed reading lags by about 20 ms, which
+            # the simulated robot doesn't have, and which makes the policy twitch.
+            dt = t_read - last_q_t
+            dq = (q - last_q) / dt if last_q is not None and dt < 0.1 else np.zeros(6)  # zero after a pause
+            last_q, last_q_t = q, t_read
             acc = rot @ np.mean([x["accel"] for x in fresh], axis=0)  # includes gravity, like the simulated IMU
             actor = actor_input({"imu_ang_vel": w, "imu_lin_acc": acc, "command": command, "joint_pos": q,
                                  "joint_vel": dq, "actions": last_action})
