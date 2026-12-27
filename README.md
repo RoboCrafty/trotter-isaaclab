@@ -6,6 +6,55 @@ The registered tasks are:
 - `Trotter-Velocity-Rough-v0`: rough terrain scaled for Trotter (the main task)
 - `Trotter-Velocity-Flat-v0`: flat plane, for debugging
 
+## Training history
+
+One row per training step, so that a good result can be found and repeated. Add a row when a run is worth
+remembering. Every run also saves its exact settings in `logs/rsl_rl/<experiment>/<run>/params/env.yaml`.
+
+### Best walking policy so far: `model_30000`
+
+Tag `best-walking-30k` is the code; `policies/trotter_rough_posture2_model_30000/` has the model, its settings and
+the Raspberry Pi export. It follows all commands well in simulation and stands still properly.
+**It is unstable on the real robot:** it was trained with no command delay, and 10 ms is enough to upset it.
+
+It was built in three steps, each resumed from the one before:
+
+| Iterations | Code | Added | Result |
+|---|---|---|---|
+| 0 to 20,000 | `4500c8f` | rough terrain, step rules (no sole sliding, foot lift, short-step fine) | walks, but feet cross and knees bend back |
+| 20,000 to 22,000 | `6ff06cd` | self-collision, feet apart, knee and thigh limits | feet no longer cross |
+| 22,000 to 30,000 | `29a2d52` | standing pose, flat feet, turning steps, faster commands, 10% standing | the best one |
+
+On each resume the earlier ramps were marked as finished (`env.curriculum.<name>.params.modify_params.end_step=1`),
+and the exploration noise in the checkpoint was raised to 0.2 or 0.25.
+
+To play it, check out its code next to this folder and put that first on `PYTHONPATH` (the current code gives the
+policy different inputs):
+
+```bash
+git worktree add ../trotter-30k best-walking-30k
+PYTHONPATH=../trotter-30k/src isaaclab -p scripts/play_viser.py --task Trotter-Velocity-Rough-v0 \
+    --checkpoint policies/trotter_rough_posture2_model_30000/model_30000.pt --viz viser --real-time
+```
+
+### Command delay: what did not work
+
+| Tried | Outcome |
+|---|---|
+| Resume `model_30000` with 0 to 40 ms delay | kept falling |
+| Resume `model_30000` with 0 to 20 ms delay | stopped walking |
+| From scratch with history and delay, with the short-step fine | stopped walking when the fine came in |
+
+Now being tried: from scratch with 4 samples of history and 0 to 20 ms delay, rewarding time on one foot instead
+of fining short steps.
+
+### Lessons
+
+* Change one thing at a time, and add the next one only when the robot walks well.
+* A fine on short steps makes a learning robot stop stepping, because standing still is never fined.
+* A policy trained without delay is unstable on the real robot. Test with `scripts/gait_report.py --delay_test`.
+* Compare velocity errors only between runs with the same command limits, and against a robot that never moves.
+
 ## Implement the Task
 
 This project contains task scaffolding. Before running or training, replace `MISSING` configuration values and
