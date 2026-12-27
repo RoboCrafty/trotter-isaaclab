@@ -32,6 +32,7 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
 from .actions import DelayedJointPositionActionCfg
+from .curriculum import harden
 from .observations import imu_ang_vel_gain, joint_pos_offset, joint_vel_from_positions
 from .rewards import (
     feet_slide_sole,
@@ -55,11 +56,14 @@ STEP_TIME = 0.3
 
 STEPS_PER_ITERATION = 24  # must match num_steps_per_env in the PPO config
 
-# --- schedule of a run from scratch (10,000 iterations), in iterations: (start, end) of each linear ramp ---
+# --- schedule, in iterations: (start, end) of each linear ramp ---
+# Trained in two stages: first learn to walk, with near-identical robots and no hardening (stop before 1000
+# iterations, when the first of these ramps begins), then resume with everything on; the ramps count from there.
 DELAY_RAMP = (0, 1000)  # from the start, so the gait never relies on instant response
-STEP_RAMP = (1000, 4000)  # higher, longer steps without sliding, once it can walk; slowly, or it stops moving
-POSTURE_RAMP = (4000, 6000)  # feet apart and flat, legs not over-bent, standing pose
-SPEED_RAMP = (6000, 7500)  # faster commands
+HARDEN_RAMP = (1000, 2500)  # sensor faults, joint zero errors, stronger pushes, gentler moves: see HARDEN_EASY
+STEP_RAMP = (2500, 5000)  # higher, longer steps without sliding, once it can walk; slowly, or it stops moving
+POSTURE_RAMP = (5000, 6500)  # feet apart and flat, legs not over-bent, standing pose
+SPEED_RAMP = (6500, 7500)  # faster commands
 SHORT_STEP_RAMP = (7500, 9000)  # fine short steps, last: a robot that still shuffles would stop stepping
 
 VISER_PORT = 8081
@@ -100,6 +104,39 @@ SERVO_SCALE = (0.7, 1.3)
 
 MAX_JOINT_OFFSET = math.radians(3.0)
 GYRO_GAIN = (0.7, 1.7)
+
+# what HARDEN_RAMP changes: from the first to the second. Noise is [rad/s] and [m/s^2]; pushes are the largest
+# sudden change of velocity [m/s, rad/s], every push_interval_low to _high seconds.
+HARDEN_EASY = {
+    "gyro_noise": 0.05,
+    "accel_noise": 0.2,
+    "gyro_gain_low": 1.0,
+    "gyro_gain_high": 1.0,
+    "joint_offset": 0.0,
+    "action_rate": -0.02,
+    "push_interval_low": 10.0,
+    "push_interval_high": 15.0,
+    "push_x": 0.15,
+    "push_y": 0.15,
+    "push_roll": 0.0,
+    "push_pitch": 0.0,
+    "push_yaw": 0.0,
+}
+HARDEN_FULL = {
+    "gyro_noise": 0.5,
+    "accel_noise": 2.0,
+    "gyro_gain_low": GYRO_GAIN[0],
+    "gyro_gain_high": GYRO_GAIN[1],
+    "joint_offset": MAX_JOINT_OFFSET,
+    "action_rate": -0.05,
+    "push_interval_low": 5.0,
+    "push_interval_high": 10.0,
+    "push_x": 0.25,
+    "push_y": 0.25,
+    "push_roll": 0.4,
+    "push_pitch": 0.4,
+    "push_yaw": 0.5,
+}
 
 VISIBLE_ENVS = 16
 """How many robots the viewer draws. Training still uses all of them."""
@@ -317,6 +354,14 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
 
         c = self.curriculum
         c.command_delay_ramp = ramp("actions.joint_pos.max_delay", 0.0, MAX_DELAY_STEPS, DELAY_RAMP)
+        c.harden = CurrTerm(
+            func=harden,
+            params={
+                "ramp": (HARDEN_RAMP[0] * STEPS_PER_ITERATION, HARDEN_RAMP[1] * STEPS_PER_ITERATION),
+                "easy": HARDEN_EASY,
+                "full": HARDEN_FULL,
+            },
+        )
         c.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0, STEP_RAMP)
         c.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5, STEP_RAMP)
         c.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME, STEP_RAMP)
@@ -405,9 +450,10 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         for axis in COMMAND_LIMITS:
             for i in range(2):
                 setattr(self.curriculum, f"{axis}_{i}", None)
-        # and with the full delay
+        # and with the full delay and hardening (the settings above are the hard ones)
         self.actions.joint_pos.max_delay = MAX_DELAY_STEPS
         self.curriculum.command_delay_ramp = None
+        self.curriculum.harden = None
 
 
 @configclass
