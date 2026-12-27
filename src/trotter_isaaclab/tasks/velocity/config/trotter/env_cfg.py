@@ -247,7 +247,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         r.ang_vel_error = RewTerm(
             func=velocity_error, weight=-0.5, params={"command_name": "base_velocity", "axis": "yaw"}
         )
-        r.flat_orientation_l2.weight = -2.0
+        r.flat_orientation_l2.weight = -4.0  # at -2 it learns to lean back: that costs almost nothing
         r.dof_torques_l2.weight = -0.005  # torques here are ~0.5 N.m, not ~50
         r.action_rate_l2.weight = -0.05  # gentle moves: a twitchy policy shakes the real robot
         r.undesired_contacts = None
