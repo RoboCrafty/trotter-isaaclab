@@ -11,7 +11,25 @@ The registered tasks are:
 One row per training step, so that a good result can be found and repeated. Add a row when a run is worth
 remembering. Every run also saves its exact settings in `logs/rsl_rl/<experiment>/<run>/params/env.yaml`.
 
-### Best walking policy so far: `model_30000`
+### Best policy that copes with delay: `model_25650` (the one to try on the robot)
+
+Tag `best-walking-delay` is the code; `policies/trotter_rough_hist_delay_model_25650/` has the model, its settings
+and the Raspberry Pi export. It follows all commands in simulation, lifts its feet 5 to 6 cm, and is steady with
+commands up to 25 ms late (unsteady from 30 ms). Not yet tried on the real robot. The current code plays it directly.
+
+It was trained from scratch with 4 samples of history and 0 to 20 ms command delay:
+
+| Iterations | Code | What changed | Result |
+|---|---|---|---|
+| 0 to 2,000 | `d88176b` | history, delay grows to 20 ms | walks with a small shuffle |
+| 2,000 to 13,850 | `366ae83` | no short-step fine, air time 2.5, speed-error penalty | keeps walking, feet barely lift |
+| 13,850 to 19,650 | `d2b6bd9` | short-step fine at weight 4, feet 13 cm apart | fewer steps, still low and leaning |
+| 19,650 to 25,650 | `a6ce9f5` | short-step fine 8, foot lift 1.5, flat feet -2, upright -4 | upright, clear steps |
+
+The weights in the last row were set on the command line for that run (ramped over 2,000 iterations, the upright
+weight at once) and are not the defaults in the code; `env.yaml` next to the model records them.
+
+### Best without delay: `model_30000`
 
 Tag `best-walking-30k` is the code; `policies/trotter_rough_posture2_model_30000/` has the model, its settings and
 the Raspberry Pi export. In simulation it follows commands well (sideways is the weakest) and stands still properly.
@@ -45,8 +63,7 @@ PYTHONPATH=../trotter-30k/src isaaclab -p scripts/play_viser.py --task Trotter-V
 | Resume `model_30000` with 0 to 20 ms delay | stopped walking |
 | From scratch with history and delay, with the short-step fine | stopped walking when the fine came in |
 
-Now being tried: from scratch with 4 samples of history and 0 to 20 ms delay, rewarding time on one foot instead
-of fining short steps.
+What worked is the `model_25650` recipe above.
 
 ### Lessons
 
