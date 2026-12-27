@@ -175,8 +175,8 @@ def calibrate_imu(port):
     up = mean_accel(port, 2.0)  # base +z in chip axes
     input("2/2: tilt it NOSE DOWN by ~30 deg (lean forward), keep still, press Enter (2 s)... ")
     up2 = mean_accel(port, 2.0)
-    # Nose down: the "up" vector leans toward base +x.
-    fwd = up2 - np.dot(up2, up) * up
+    # Nose down: seen from the body, "up" leans toward the BACK (-x).
+    fwd = np.dot(up2, up) * up - up2
     tilt = math.degrees(math.asin(min(1.0, np.linalg.norm(fwd))))
     if tilt < 10:
         sys.exit(f"Only {tilt:.0f} deg of tilt measured: tilt it more and try again.")
