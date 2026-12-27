@@ -96,7 +96,7 @@ def record(env, policy) -> dict[str, torch.Tensor]:
     want = torch.tensor(list(COMMANDS.values()), device=task.device).repeat_interleave(ENVS_PER_COMMAND, 0)
     sole = torch.tensor([FOOT_SOLE_POINTS[f] for f in FEET], device=task.device)
     feet_ids = [sensor.body_names.index(f) for f in FEET]
-    log = {k: [] for k in ("sole", "leg", "contact", "velocity", "joints")}
+    log = {k: [] for k in ("sole", "leg", "contact", "velocity", "joints", "torso")}
     obs = env.get_observations()
     for step in range(STEPS):
         with torch.inference_mode():
@@ -127,6 +127,8 @@ def record(env, policy) -> dict[str, torch.Tensor]:
             torch.cat([robot.data.root_lin_vel_b.torch[:, :2], robot.data.root_ang_vel_b.torch[:, 2:3]], 1)
         )
         log["joints"].append(robot.data.joint_pos.torch.clone())
+        up = torch.tensor((0.0, 0.0, 0.1), device=task.device).expand(len(want), -1)
+        log["torso"].append(local(base + quat_apply(robot.data.root_quat_w.torch, up)))
     return {k: torch.stack(v).cpu() for k, v in log.items()}
 
 
@@ -171,22 +173,30 @@ def report(motion: dict[str, torch.Tensor], joint_names: list[str], dt: float) -
 
 
 def draw(motion: dict[str, torch.Tensor], path: Path, title: str, dt: float) -> None:
+    """One row per command: four moments seen from the side, then the same four seen from behind."""
     foot = motion["sole"].mean(3)
-    fig, axes = plt.subplots(3, 8, figsize=(20, 8.5), sharex=True, sharey=True)
-    for row, name in enumerate(("forward", "back", "left")):
+    rows = ("stand", "forward", "back", "left", "turn right")
+    fig, axes = plt.subplots(len(rows), 8, figsize=(20, 3 * len(rows)), sharex=True, sharey=True)
+    for row, name in enumerate(rows):
         env = ENVS_PER_COMMAND * list(COMMANDS).index(name)
-        horizontal = 1 if name == "left" else 0
         for column, ax in enumerate(axes[row]):
-            k = 100 + 3 * column
+            k = 100 + 5 * (column % 4)
+            behind = column >= 4
+            axis = 1 if behind else 0
+            # seen from behind, the robot's left (positive y) belongs on the left of the picture
+            sign = -1.0 if behind else 1.0
+            torso = motion["torso"][k, env]
+            ax.plot([0.0, sign * torso[axis]], [0.0, torso[2]], color="black", lw=3)
             for f, colour in ((0, "tab:red"), (1, "tab:blue")):
                 leg = torch.cat([motion["leg"][k, env, f], foot[k, env, f : f + 1]])
-                ax.plot(leg[:, horizontal], leg[:, 2], "-o", color=colour, ms=3)
+                ax.plot(sign * leg[:, axis], leg[:, 2], "-o", color=colour, ms=3)
                 sole = motion["sole"][k, env, f]
-                ends = sole[sole[:, horizontal].argsort()][[0, -1]]
-                ax.plot(ends[:, horizontal], ends[:, 2], color=colour, lw=4)
+                ends = sole[sole[:, axis].argsort()][[0, -1]]
+                ax.plot(sign * ends[:, axis], ends[:, 2], color=colour, lw=4)
             ax.set_aspect("equal")
-            ax.set_title(f"{name}  t={3 * column * dt:.2f}s", fontsize=9)
-    fig.suptitle(f"{title}   red = right leg, blue = left. Top two rows: from the side, front to the right.")
+            view = "from behind" if behind else "side, front is right"
+            ax.set_title(f"{name}: {view}  t={5 * (column % 4) * dt:.1f}s", fontsize=9)
+    fig.suptitle(f"{title}   red = right leg, blue = left leg, black = body's upright axis")
     fig.tight_layout()
     fig.savefig(path, dpi=75)
 
