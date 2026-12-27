@@ -4,12 +4,12 @@ Adapted from the old Trotter project's pi_policy.py for the Isaac Lab policies o
 IMU gyro and accelerometer (no gravity vector), the command, joint angles and speeds and the last action, with the
 joints in the simulation's order (stored in the .npz). Export: scripts/export_policy_npz.py.
 
-    python3 pi_policy.py model_27000.npz --scale 0.5 --dry-run  # no torque: watch obs / actions
-    python3 pi_policy.py model_27000.npz --scale 0.5            # run (Start on the page)
-    python3 pi_policy.py --calibrate-imu                     # once: how the IMU is mounted
+    python3 scripts/pi/pi_policy.py policies/trotter_rough_posture2_model_27000/model_27000.npz --dry-run  # no torque: watch obs / actions
+    python3 scripts/pi/pi_policy.py policies/trotter_rough_posture2_model_27000/model_27000.npz --scale 0.5  # run (Start on the page)
+    python3 scripts/pi/pi_policy.py --calibrate-imu                    # once: how the IMU is mounted
 
-Copy to the Pi: this pi_policy.py (it replaces the old one), the old project's servo_angles.py, pi_imu.py,
-esp_bridge.py, gamepad.py and the .npz.
+Everything it needs is in this folder (servo_angles.py, pi_imu.py, esp_bridge.py, gamepad.py,
+imu_calibration.json, copied from the old project). On the Pi: git pull, then run it from this folder.
 
 Web pages (phone on the same Wi-Fi / the Pi's hotspot):
   http://<pi>:8002  joystick remote: Start/Resume, STOP, walk/turn/side
