@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 import torch
 
 from isaaclab.managers import SceneEntityCfg
-from isaaclab.utils.math import quat_apply
+from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
 from trotter_isaaclab.assets.trotter import FOOT_SOLE_POINTS
 
@@ -45,6 +45,28 @@ def _sole_state(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: S
     lin_vel = asset.data.body_link_lin_vel_w.torch[:, asset_cfg.body_ids].unsqueeze(2)
     ang_vel = asset.data.body_link_ang_vel_w.torch[:, asset_cfg.body_ids].unsqueeze(2).expand_as(offset)
     return body_pos + offset, lin_vel + torch.cross(ang_vel, offset, dim=-1)
+
+
+def feet_too_close(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, min_spacing: float) -> torch.Tensor:
+    """Penalize the feet for being less than ``min_spacing`` [m] apart sideways, or crossed.
+
+    ``asset_cfg`` must select the left foot, then the right one. Zero while the feet are far enough apart.
+    """
+    asset = env.scene[asset_cfg.name]
+    feet = _names(asset.body_names, asset_cfg.body_ids)
+    body_pos = asset.data.body_link_pos_w.torch[:, asset_cfg.body_ids]
+    local = body_pos.new_tensor([FOOT_SOLE_POINTS[name] for name in feet]).mean(dim=1).expand_as(body_pos)
+    centers = body_pos + quat_apply(asset.data.body_link_quat_w.torch[:, asset_cfg.body_ids], local)
+    # sideways distance in the robot's heading frame, negative when the feet are crossed
+    spacing = quat_apply_inverse(yaw_quat(asset.data.root_quat_w.torch), centers[:, 0] - centers[:, 1])[:, 1]
+    return (min_spacing - spacing).clamp(min=0.0)
+
+
+def joint_bent_too_far(env: ManagerBasedRLEnv, asset_cfg: SceneEntityCfg, limit: float) -> torch.Tensor:
+    """Penalize joints only for the part of their angle beyond ``limit`` [rad] from the standing pose."""
+    asset = env.scene[asset_cfg.name]
+    angle = asset.data.joint_pos.torch - asset.data.default_joint_pos.torch
+    return (angle[:, asset_cfg.joint_ids].abs() - limit).clamp(min=0.0).sum(dim=1)
 
 
 def feet_slide_sole(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: SceneEntityCfg) -> torch.Tensor:

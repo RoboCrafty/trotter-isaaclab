@@ -20,6 +20,7 @@ from pathlib import Path
 import isaaclab.sim as sim_utils
 from isaaclab.actuators import DCMotorCfg
 from isaaclab.assets import ArticulationCfg
+from isaaclab_newton.sim.schemas import NewtonArticulationCfg
 
 ##
 # Asset
@@ -95,6 +96,8 @@ TROTTER_CFG = ArticulationCfg(
     spawn=sim_utils.UsdFileCfg(
         usd_path=TROTTER_USD_PATH,
         activate_contact_sensors=True,
+        # the converted USD has self-collision off, which lets the feet pass through each other
+        articulation_props=[NewtonArticulationCfg(self_collision_enabled=True)],
     ),
     init_state=ArticulationCfg.InitialStateCfg(
         # Measured in simulation: with all joints at 0 the robot rests with its base frame at z = 0.327 m

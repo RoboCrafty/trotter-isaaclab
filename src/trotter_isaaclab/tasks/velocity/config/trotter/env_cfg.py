@@ -30,7 +30,7 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
-from .rewards import feet_slide_sole, feet_swing_clearance
+from .rewards import feet_slide_sole, feet_swing_clearance, feet_too_close, joint_bent_too_far
 from .terrain import TROTTER_ROUGH_TERRAINS_CFG
 
 # --- walking style (see the rewards in TrotterRoughEnvCfg) ---
@@ -48,6 +48,14 @@ RAMP_STEPS = RAMP_ITERATIONS * STEPS_PER_ITERATION
 
 VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
+
+# --- posture: penalties that are zero inside these limits, so normal walking and standing cost nothing ---
+MIN_FOOT_SPACING = 0.10
+"""Smallest sideways distance between the feet before it costs [m]. Standing, they are 0.2 m apart."""
+
+THIGH_LIMIT = math.radians(35.0)
+KNEE_LIMIT = math.radians(55.0)
+"""Largest thigh and knee angles from the standing pose before it costs [rad]."""
 
 VISIBLE_ENVS = 16
 """How many robots the viewer draws. Training still uses all of them."""
@@ -188,6 +196,28 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             weight=-0.1,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_hip_.*"])},
         )
+        # weights ramped from -0.5 to -5 and from -0.1 to -1
+        r.feet_too_close = RewTerm(
+            func=feet_too_close,
+            weight=-0.5,
+            params={
+                # left foot first, then right
+                "asset_cfg": SceneEntityCfg(
+                    "robot", body_names=["lower_leg_link", "lower_leg_link_2"], preserve_order=True
+                ),
+                "min_spacing": MIN_FOOT_SPACING,
+            },
+        )
+        r.thigh_bent_too_far = RewTerm(
+            func=joint_bent_too_far,
+            weight=-0.1,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_thigh_.*"]), "limit": THIGH_LIMIT},
+        )
+        r.knee_bent_too_far = RewTerm(
+            func=joint_bent_too_far,
+            weight=-0.1,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_knee_.*"]), "limit": KNEE_LIMIT},
+        )
         r.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-20.0)
 
         # --- curriculum: phase in the stricter walking-style rewards so training does not collapse ---
@@ -210,6 +240,9 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         self.curriculum.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5)
         self.curriculum.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME)
         self.curriculum.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 8.0)
+        self.curriculum.feet_spacing_ramp = ramp("rewards.feet_too_close.weight", -0.5, -5.0)
+        self.curriculum.thigh_bend_ramp = ramp("rewards.thigh_bent_too_far.weight", -0.1, -1.0)
+        self.curriculum.knee_bend_ramp = ramp("rewards.knee_bent_too_far.weight", -0.1, -1.0)
 
         # --- terminations: the base touching the ground ends the episode ---
         self.terminations.base_contact.params["sensor_cfg"].body_names = [BASE_BODY]
