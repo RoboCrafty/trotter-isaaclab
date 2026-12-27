@@ -50,7 +50,7 @@ STEPS, SETTLE_STEPS = 400, 100
 # (right, left). The bodies are named after the opposite side of the joints they carry.
 FEET = ("lower_leg_link_2", "lower_leg_link")
 LEGS = (("hip_left", "ac1_2", "lower_leg_link_2"), ("hip_right", "ac2", "lower_leg_link"))
-DELAY_STEPS = (0, 2, 4, 5, 6, 8)  # command delays for --delay_test [physics steps of 5 ms]
+DELAY_STEPS = (0, 1, 2, 3, 4)  # command delays for --delay_test [policy steps of 20 ms]
 SHAKE_CASES = ("walking 0.2", "standing", "accel jolts +-10", "gyro shake +-1", "held in the air")
 
 
@@ -138,7 +138,7 @@ def delay_test(env, policy) -> None:
         stand, walk = (envs // 16 == i) & ~walking, (envs // 16 == i) & walking
         steady = per_minute[stand | walk].mean() < 1.0 and turn[stand].mean() < 1.0
         print(
-            f"{steps * 5:3d} ms  {turn[stand].mean():23.2f}  {per_minute[stand].mean():9.1f}"
+            f"{steps * task.step_dt * 1000:3.0f} ms  {turn[stand].mean():23.2f}  {per_minute[stand].mean():9.1f}"
             f"  {speed[walk].mean():22.2f}  {per_minute[walk].mean():9.1f}   {'steady' if steady else 'UNSTEADY'}"
         )
 

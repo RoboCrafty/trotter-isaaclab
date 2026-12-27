@@ -13,7 +13,7 @@ from isaaclab.utils.buffers import DelayBuffer
 
 
 class DelayedJointPositionAction(JointPositionAction):
-    """Sends each target to the servos a random number of physics steps late, fixed for an episode."""
+    """Sends each target to the servos a random number of policy steps late, fixed for an episode."""
 
     cfg: DelayedJointPositionActionCfg
 
@@ -30,12 +30,13 @@ class DelayedJointPositionAction(JointPositionAction):
         self._delay.reset(ids)
 
     def set_delay(self, steps: torch.Tensor, env_ids: torch.Tensor):
-        """Give these robots a fixed delay [physics steps] until their next reset."""
+        """Give these robots a fixed delay [policy steps] until their next reset."""
         self._delay.set_time_lag(steps, env_ids)
 
-    def apply_actions(self):  # called every physics step
-        target = self._delay.compute(self.processed_actions)
-        self._asset.set_joint_position_target_index(target=target, joint_ids=self._joint_ids)
+    def process_actions(self, actions: torch.Tensor):
+        # Delayed here, once per policy step: with Newton, apply_actions is not called every physics step.
+        super().process_actions(actions)
+        self._processed_actions[:] = self._delay.compute(self._processed_actions)
 
 
 @configclass
@@ -43,7 +44,7 @@ class DelayedJointPositionActionCfg(JointPositionActionCfg):
     class_type: type = DelayedJointPositionAction
 
     max_delay: float = 0
-    """Largest delay [physics steps]; each episode draws one from 0 to this."""
+    """Largest delay [policy steps]; each episode draws one from 0 to this."""
 
     buffer_length: int = 8
     """Largest value ``max_delay`` can take."""

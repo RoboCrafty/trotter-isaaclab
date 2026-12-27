@@ -15,14 +15,17 @@ remembering. Every run also saves its exact settings in `logs/rsl_rl/<experiment
 
 Tag `best-walking-delay` is the code; `policies/trotter_rough_hist_delay_model_25650/` has the model, its settings
 and the Raspberry Pi export. It follows all commands in simulation, lifts its feet 5 to 6 cm, and is steady with
-commands up to 25 ms late (unsteady from 30 ms). **On the real robot it flails as soon as it starts:** the servos
-shake the IMU far more than it saw in training. Don't run it there. The current code plays it directly.
+commands up to 100 ms late (unsteady from 120 ms). **On the real robot it flails as soon as it starts**; the cause
+is not yet known. Don't run it there. The current code plays it directly.
 
-It was trained from scratch with 4 samples of history and 0 to 20 ms command delay:
+**Delay correction:** until this was fixed, delays were counted in policy steps (20 ms) but labelled as physics
+steps (5 ms), so every delay was four times what was reported. The numbers here are the real ones.
+
+It was trained from scratch with 4 samples of history and 0 to 80 ms command delay:
 
 | Iterations | Code | What changed | Result |
 |---|---|---|---|
-| 0 to 2,000 | `d88176b` | history, delay grows to 20 ms | walks with a small shuffle |
+| 0 to 2,000 | `d88176b` | history, delay grows to 80 ms | walks with a small shuffle |
 | 2,000 to 13,850 | `366ae83` | no short-step fine, air time 2.5, speed-error penalty | keeps walking, feet barely lift |
 | 13,850 to 19,650 | `d2b6bd9` | short-step fine at weight 4, feet 13 cm apart | fewer steps, still low and leaning |
 | 19,650 to 25,650 | `a6ce9f5` | short-step fine 8, foot lift 1.5, flat feet -2, upright -4 | upright, clear steps |
@@ -34,7 +37,8 @@ weight at once). They are now the defaults in the code; `env.yaml` next to the m
 
 Tag `best-walking-30k` is the code; `policies/trotter_rough_posture2_model_30000/` has the model, its settings and
 the Raspberry Pi export. In simulation it follows commands well (sideways is the weakest) and stands still properly.
-**It is unstable on the real robot:** it was trained with no command delay, and 10 ms is enough to upset it.
+It was trained with no command delay, and 40 ms upsets it in simulation. Its earlier checkpoint 27,000 flailed on the
+real robot; the cause is not yet known.
 
 It was built in three steps, each resumed from the one before:
 
@@ -60,8 +64,8 @@ PYTHONPATH=../trotter-30k/src isaaclab -p scripts/play_viser.py --task Trotter-V
 
 | Tried | Outcome |
 |---|---|
-| Resume `model_30000` with 0 to 40 ms delay | kept falling |
-| Resume `model_30000` with 0 to 20 ms delay | stopped walking |
+| Resume `model_30000` with 0 to 160 ms delay | kept falling |
+| Resume `model_30000` with 0 to 80 ms delay | stopped walking |
 | From scratch with history and delay, with the short-step fine | stopped walking when the fine came in |
 
 What worked is the `model_25650` recipe above.
@@ -70,7 +74,7 @@ What worked is the `model_25650` recipe above.
 
 * Change one thing at a time, and add the next one only when the robot walks well.
 * A fine on short steps makes a learning robot stop stepping, because standing still is never fined.
-* A policy trained without delay is unstable on the real robot. Test with `scripts/gait_report.py --delay_test`.
+* Check what unit a setting really has in the simulator. Test delay with `scripts/gait_report.py --delay_test`.
 * Compare velocity errors only between runs with the same command limits, and against a robot that never moves.
 
 ## Implement the Task

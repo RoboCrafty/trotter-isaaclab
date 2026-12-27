@@ -77,9 +77,8 @@ FOOT_TILT_LIMIT = math.radians(10.0)
 COMMAND_LIMITS = {"lin_vel_x": (0.3, 0.4), "lin_vel_y": (0.2, 0.4), "ang_vel_z": (0.8, 1.0)}
 """Largest commanded speed in either direction [m/s, m/s, rad/s]: (at the start of a run, after the ramp)."""
 
-MAX_DELAY_STEPS = 4
-"""Largest command delay after the ramp, in physics steps of 5 ms: 20 ms. Each episode draws from 0 to this.
-Raise it in small steps (5, then 6) only once the policy is steady at the current value."""
+MAX_DELAY_STEPS = 1
+"""Largest command delay after the ramp, in policy steps of 20 ms. Each episode draws from 0 to this."""
 
 HISTORY = 4
 """Samples of each sensor reading and action the policy gets (the current one and 3 before), so that it can
