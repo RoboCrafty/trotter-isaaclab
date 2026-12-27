@@ -15,7 +15,8 @@ remembering. Every run also saves its exact settings in `logs/rsl_rl/<experiment
 
 Tag `best-walking-delay` is the code; `policies/trotter_rough_hist_delay_model_25650/` has the model, its settings
 and the Raspberry Pi export. It follows all commands in simulation, lifts its feet 5 to 6 cm, and is steady with
-commands up to 25 ms late (unsteady from 30 ms). Not yet tried on the real robot. The current code plays it directly.
+commands up to 25 ms late (unsteady from 30 ms). **On the real robot it flails as soon as it starts:** the servos
+shake the IMU far more than it saw in training. Don't run it there. The current code plays it directly.
 
 It was trained from scratch with 4 samples of history and 0 to 20 ms command delay:
 
@@ -27,7 +28,7 @@ It was trained from scratch with 4 samples of history and 0 to 20 ms command del
 | 19,650 to 25,650 | `a6ce9f5` | short-step fine 8, foot lift 1.5, flat feet -2, upright -4 | upright, clear steps |
 
 The weights in the last row were set on the command line for that run (ramped over 2,000 iterations, the upright
-weight at once) and are not the defaults in the code; `env.yaml` next to the model records them.
+weight at once). They are now the defaults in the code; `env.yaml` next to the model records them.
 
 ### Best without delay: `model_30000`
 
