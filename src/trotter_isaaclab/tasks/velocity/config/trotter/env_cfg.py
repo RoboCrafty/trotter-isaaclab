@@ -60,7 +60,7 @@ STEPS_PER_ITERATION = 24  # must match num_steps_per_env in the PPO config
 # Trained in two stages: first learn to walk, with near-identical robots and no hardening (stop before 1000
 # iterations, when the first of these ramps begins), then resume with everything on; the ramps count from there.
 DELAY_RAMP = (0, 1000)  # from the start, so the gait never relies on instant response
-HARDEN_RAMP = (1000, 2500)  # sensor faults, joint zero errors, stronger pushes, gentler moves: see HARDEN_EASY
+HARDEN_RAMP = (1000, 1500)  # sensor faults etc. (HARDEN_EASY): not before the first, then over at least the second
 STEP_RAMP = (2500, 5000)  # higher, longer steps without sliding, once it can walk; slowly, or it stops moving
 POSTURE_RAMP = (5000, 6500)  # feet apart and flat, legs not over-bent, standing pose
 SPEED_RAMP = (6500, 7500)  # faster commands
@@ -357,7 +357,8 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         c.harden = CurrTerm(
             func=harden,
             params={
-                "ramp": (HARDEN_RAMP[0] * STEPS_PER_ITERATION, HARDEN_RAMP[1] * STEPS_PER_ITERATION),
+                "start": HARDEN_RAMP[0] * STEPS_PER_ITERATION,
+                "duration": HARDEN_RAMP[1] * STEPS_PER_ITERATION,
                 "easy": HARDEN_EASY,
                 "full": HARDEN_FULL,
             },
