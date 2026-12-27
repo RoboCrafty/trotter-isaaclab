@@ -37,6 +37,7 @@ from .rewards import (
     feet_tilted,
     feet_too_close,
     joint_bent_too_far,
+    short_steps,
     stand_posture,
     velocity_error,
 )
@@ -57,12 +58,13 @@ DELAY_RAMP = (0, 2000)  # from the start, so the gait never relies on instant re
 STEP_RAMP = (2000, 8000)  # higher, longer steps without sliding, once it can walk; slowly, or it stops moving
 POSTURE_RAMP = (8000, 12000)  # feet apart and flat, legs not over-bent, standing pose
 SPEED_RAMP = (12000, 15000)  # faster commands
+SHORT_STEP_RAMP = (15000, 18000)  # fine short steps, last: a robot that still shuffles would stop stepping
 
 VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
 
 # --- posture: penalties that are zero inside these limits, so normal walking and standing cost nothing ---
-MIN_FOOT_SPACING = 0.10
+MIN_FOOT_SPACING = 0.13
 """Smallest sideways distance between the feet before it costs [m]. Standing, they are 0.2 m apart."""
 
 THIGH_LIMIT = math.radians(35.0)
@@ -224,6 +226,16 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             weight=-0.1,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_hip_.*"])},
         )
+        # costs each step shorter than STEP_TIME (ramped from 0.01 to 4), only once it walks: see short_steps
+        r.feet_short_steps = RewTerm(
+            func=short_steps,
+            weight=0.01,
+            params={
+                "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
+                "command_name": "base_velocity",
+                "threshold": STEP_TIME,
+            },
+        )
         # weights ramped from -0.5 to -5 and from -0.1 to -1
         r.feet_too_close = RewTerm(
             func=feet_too_close,
@@ -284,6 +296,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         c.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0, STEP_RAMP)
         c.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5, STEP_RAMP)
         c.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME, STEP_RAMP)
+        c.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 4.0, SHORT_STEP_RAMP)
         c.feet_spacing_ramp = ramp("rewards.feet_too_close.weight", -0.5, -5.0, POSTURE_RAMP)
         c.thigh_bend_ramp = ramp("rewards.thigh_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
         c.knee_bend_ramp = ramp("rewards.knee_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
