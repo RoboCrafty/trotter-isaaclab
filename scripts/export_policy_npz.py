@@ -16,9 +16,10 @@ import os
 import numpy as np
 import torch
 
-# Order and size of the actor observations, as in TrotterPolicyObsCfg (env_cfg.py): the layout the Pi must build.
-LAYOUT = [["imu_ang_vel", 3, 1], ["imu_lin_acc", 3, 1], ["command", 3, 1],
-          ["joint_pos", 6, 1], ["joint_vel", 6, 1], ["actions", 6, 1]]
+# Actor observations per step, as in TrotterPolicyObsCfg (env_cfg.py): the layout the Pi must build. Terms marked
+# True are given with their history (the last readings, oldest first).
+TERMS = [("imu_ang_vel", 3, True), ("imu_lin_acc", 3, True), ("command", 3, False),
+         ("joint_pos", 6, True), ("joint_vel", 6, True), ("actions", 6, True)]
 # Joint order of the robot in the simulation (robot.joint_names), which is the order of joint_pos/joint_vel/actions.
 JOINTS = ["thigh_right", "hip_right", "knee_right", "thigh_left", "hip_left", "knee_left"]
 ACTION_SCALE = 0.25  # target = ACTION_SCALE * action [rad] around the standing pose (all joints 0)
@@ -38,14 +39,19 @@ def main():
     layers = sorted({int(k.split(".")[1]) for k in state if k.startswith("mlp.")})
     w = [state[f"mlp.{i}.weight"].double().numpy() for i in layers]
     b = [state[f"mlp.{i}.bias"].double().numpy() for i in layers]
-    assert w[0].shape[1] == sum(d * h for _, d, h in LAYOUT), (w[0].shape, LAYOUT)
+    # the history length follows from the checkpoint's input size
+    inputs = w[0].shape[1]
+    with_history = sum(size for _, size, repeated in TERMS if repeated)
+    history = (inputs - sum(size for _, size, repeated in TERMS if not repeated)) // with_history
+    layout = [[name, size, history if repeated else 1] for name, size, repeated in TERMS]
+    assert inputs == sum(d * h for _, d, h in layout), (inputs, layout)
 
     scale = 1.0 / (std + NORM_EPS)
     b[0] = b[0] - w[0] @ (mean * scale)  # W (x - mean) * scale + b  =  (W * scale) x + (b - W (mean * scale))
     w[0] = w[0] * scale
 
     meta = {"checkpoint": os.path.basename(a.checkpoint), "n_layers": len(w), "activation": "elu",
-            "clip_actions": None, "joints": JOINTS, "layout": LAYOUT, "action_scale": ACTION_SCALE,
+            "clip_actions": None, "joints": JOINTS, "layout": layout, "action_scale": ACTION_SCALE,
             "policy_dt": POLICY_DT, "note": "Isaac Lab / rsl_rl, obs normalisation folded into layer 0"}
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     np.savez(a.out, meta=json.dumps(meta), **{f"w{i}": x.astype(np.float32) for i, x in enumerate(w)},

@@ -51,9 +51,12 @@ STEP_TIME = 0.3
 (about 0.3 s from leg-length scaling of human walking; ANYmal-sized defaults give shorter, faster steps)."""
 
 STEPS_PER_ITERATION = 24  # must match num_steps_per_env in the PPO config
-RAMP_ITERATIONS = 1500
-RAMP_STEPS = RAMP_ITERATIONS * STEPS_PER_ITERATION
-"""The new, stricter rewards are phased in linearly over this many environment steps, from the start of a run."""
+
+# --- schedule of a run from scratch, in iterations: (start, end) of each linear ramp ---
+DELAY_RAMP = (0, 2000)  # from the start, so the gait never relies on instant response
+STEP_RAMP = (2000, 5000)  # higher, longer steps without sliding, once it can walk
+POSTURE_RAMP = (6000, 10000)  # feet apart and flat, legs not over-bent, standing pose
+SPEED_RAMP = (10000, 13000)  # faster commands
 
 VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
@@ -76,6 +79,10 @@ MAX_DELAY_STEPS = 4
 """Largest command delay after the ramp, in physics steps of 5 ms: 20 ms. Each episode draws from 0 to this.
 Raise it in small steps (5, then 6) only once the policy is steady at the current value."""
 
+HISTORY = 4
+"""Samples of each sensor reading and action the policy gets (the current one and 3 before), so that it can
+tell what is still on its way to the servos. The command is given once."""
+
 VISIBLE_ENVS = 16
 """How many robots the viewer draws. Training still uses all of them."""
 
@@ -89,12 +96,12 @@ FOOT_BODIES = "lower_leg_link.*"  # lower_leg_link and lower_leg_link_2: the fee
 class TrotterPolicyObsCfg(ObsGroup):
     """What the real robot can measure (and nothing else)."""
 
-    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.05, n_max=0.05))
-    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.2, n_max=0.2))
+    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.05, n_max=0.05), history_length=HISTORY)
+    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.2, n_max=0.2), history_length=HISTORY)
     velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
-    joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
-    joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.05, n_max=0.05))
-    actions = ObsTerm(func=mdp.last_action)
+    joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01), history_length=HISTORY)
+    joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.05, n_max=0.05), history_length=HISTORY)
+    actions = ObsTerm(func=mdp.last_action, history_length=HISTORY)
 
     def __post_init__(self):
         self.enable_corruption = True
@@ -259,8 +266,8 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         )
         r.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-20.0)
 
-        # --- curriculum: phase in the stricter walking-style rewards so training does not collapse ---
-        def ramp(address: str, start: float, end: float) -> CurrTerm:
+        # --- curriculum: one change at a time, see the schedule at the top of the file ---
+        def ramp(address: str, start: float, end: float, phase: tuple[int, int]) -> CurrTerm:
             return CurrTerm(
                 func=mdp.modify_term_cfg,
                 params={
@@ -269,26 +276,27 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                     "modify_params": {
                         "initial_value": start,
                         "final_value": end,
-                        "start_step": 0,
-                        "end_step": RAMP_STEPS,
+                        "start_step": phase[0] * STEPS_PER_ITERATION,
+                        "end_step": phase[1] * STEPS_PER_ITERATION,
                     },
                 },
             )
 
-        self.curriculum.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0)
-        self.curriculum.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5)
-        self.curriculum.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME)
-        self.curriculum.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 8.0)
-        self.curriculum.feet_spacing_ramp = ramp("rewards.feet_too_close.weight", -0.5, -5.0)
-        self.curriculum.thigh_bend_ramp = ramp("rewards.thigh_bent_too_far.weight", -0.1, -1.0)
-        self.curriculum.knee_bend_ramp = ramp("rewards.knee_bent_too_far.weight", -0.1, -1.0)
-        self.curriculum.stand_posture_ramp = ramp("rewards.stand_posture.weight", -0.05, -0.5)
-        self.curriculum.flat_feet_ramp = ramp("rewards.feet_tilted.weight", -0.1, -1.0)
+        c = self.curriculum
+        c.command_delay_ramp = ramp("actions.joint_pos.max_delay", 0.0, MAX_DELAY_STEPS, DELAY_RAMP)
+        c.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0, STEP_RAMP)
+        c.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5, STEP_RAMP)
+        c.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME, STEP_RAMP)
+        c.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 8.0, STEP_RAMP)
+        c.feet_spacing_ramp = ramp("rewards.feet_too_close.weight", -0.5, -5.0, POSTURE_RAMP)
+        c.thigh_bend_ramp = ramp("rewards.thigh_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
+        c.knee_bend_ramp = ramp("rewards.knee_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
+        c.stand_posture_ramp = ramp("rewards.stand_posture.weight", -0.05, -0.5, POSTURE_RAMP)
+        c.flat_feet_ramp = ramp("rewards.feet_tilted.weight", -0.1, -1.0, POSTURE_RAMP)
         for axis, (start, end) in COMMAND_LIMITS.items():
             for i, sign in enumerate((-1.0, 1.0)):
                 address = f"commands.base_velocity.ranges.{axis}[{i}]"
-                setattr(self.curriculum, f"{axis}_{i}", ramp(address, sign * start, sign * end))
-        self.curriculum.command_delay_ramp = ramp("actions.joint_pos.max_delay", 0.0, MAX_DELAY_STEPS)
+                setattr(c, f"{axis}_{i}", ramp(address, sign * start, sign * end, SPEED_RAMP))
 
         # --- terminations: the base touching the ground ends the episode ---
         self.terminations.base_contact.params["sensor_cfg"].body_names = [BASE_BODY]
