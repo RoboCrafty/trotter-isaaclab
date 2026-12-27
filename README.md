@@ -14,7 +14,7 @@ remembering. Every run also saves its exact settings in `logs/rsl_rl/<experiment
 ### Best walking policy so far: `model_30000`
 
 Tag `best-walking-30k` is the code; `policies/trotter_rough_posture2_model_30000/` has the model, its settings and
-the Raspberry Pi export. It follows all commands well in simulation and stands still properly.
+the Raspberry Pi export. In simulation it follows commands well (sideways is the weakest) and stands still properly.
 **It is unstable on the real robot:** it was trained with no command delay, and 10 ms is enough to upset it.
 
 It was built in three steps, each resumed from the one before:
