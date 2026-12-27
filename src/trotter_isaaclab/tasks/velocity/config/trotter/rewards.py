@@ -47,6 +47,19 @@ def _sole_state(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: S
     return body_pos + offset, lin_vel + torch.cross(ang_vel, offset, dim=-1)
 
 
+def velocity_error(env: ManagerBasedRLEnv, command_name: str, axis: str) -> torch.Tensor:
+    """How far the velocity is from the command: ``axis`` is ``"xy"`` or ``"yaw"``.
+
+    The tracking rewards only pay for following a command. As a penalty, this makes not following it cost
+    something, so that standing still is never the free choice.
+    """
+    data = env.scene["robot"].data
+    command = env.command_manager.get_command(command_name)
+    if axis == "xy":
+        return torch.linalg.norm(command[:, :2] - data.root_lin_vel_b.torch[:, :2], dim=1)
+    return torch.abs(command[:, 2] - data.root_ang_vel_b.torch[:, 2])
+
+
 def _moving(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """True where the robot is told to move or to turn."""
     return torch.linalg.norm(env.command_manager.get_command(command_name), dim=1) > 0.1

@@ -39,6 +39,7 @@ from .rewards import (
     joint_bent_too_far,
     short_steps,
     stand_posture,
+    velocity_error,
 )
 from .terrain import TROTTER_ROUGH_TERRAINS_CFG
 
@@ -54,9 +55,9 @@ STEPS_PER_ITERATION = 24  # must match num_steps_per_env in the PPO config
 
 # --- schedule of a run from scratch, in iterations: (start, end) of each linear ramp ---
 DELAY_RAMP = (0, 2000)  # from the start, so the gait never relies on instant response
-STEP_RAMP = (2000, 5000)  # higher, longer steps without sliding, once it can walk
-POSTURE_RAMP = (6000, 10000)  # feet apart and flat, legs not over-bent, standing pose
-SPEED_RAMP = (10000, 13000)  # faster commands
+STEP_RAMP = (2000, 8000)  # higher, longer steps without sliding, once it can walk; slowly, or it stops moving
+POSTURE_RAMP = (8000, 12000)  # feet apart and flat, legs not over-bent, standing pose
+SPEED_RAMP = (12000, 15000)  # faster commands
 
 VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
@@ -177,6 +178,13 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         r.track_lin_vel_xy_exp.params["std"] = 0.2
         r.track_ang_vel_z_exp.weight = 0.75
         r.track_ang_vel_z_exp.params["std"] = 0.3
+        # not following the command also costs, so standing still is not free
+        r.lin_vel_error = RewTerm(
+            func=velocity_error, weight=-1.0, params={"command_name": "base_velocity", "axis": "xy"}
+        )
+        r.ang_vel_error = RewTerm(
+            func=velocity_error, weight=-0.5, params={"command_name": "base_velocity", "axis": "yaw"}
+        )
         r.flat_orientation_l2.weight = -2.0
         r.dof_torques_l2.weight = -0.005  # torques here are ~0.5 N.m, not ~50
         r.action_rate_l2.weight = -0.02
