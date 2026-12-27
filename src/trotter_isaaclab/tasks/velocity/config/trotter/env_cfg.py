@@ -6,7 +6,7 @@ Starts from Isaac Lab's stock locomotion velocity task and changes only what dif
 
 * The policy only sees what Trotter's IMU can measure: angular velocity and linear acceleration. There is
   no base linear velocity. The (simulation-only) critic still gets it as a privileged observation.
-* Joint velocity noise is small; servo latency will be added later as a separate step.
+* Commands reach the servos up to 40 ms late, and the IMU and joint readings are noisy.
 * Biped rewards, small command ranges, and gentler pushes: the robot weighs about 1.2 kg.
 """
 
@@ -30,6 +30,7 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
+from .actions import DelayedJointPositionActionCfg
 from .rewards import (
     feet_slide_sole,
     feet_swing_clearance,
@@ -71,6 +72,9 @@ FOOT_TILT_LIMIT = math.radians(10.0)
 COMMAND_LIMITS = {"lin_vel_x": (0.3, 0.4), "lin_vel_y": (0.2, 0.4), "ang_vel_z": (0.8, 1.0)}
 """Largest commanded speed in either direction [m/s, m/s, rad/s]: (at the start of a run, after the ramp)."""
 
+MAX_DELAY_STEPS = 8
+"""Largest command delay after the ramp, in physics steps of 5 ms: 40 ms. Each episode draws from 0 to this."""
+
 VISIBLE_ENVS = 16
 """How many robots the viewer draws. Training still uses all of them."""
 
@@ -84,8 +88,8 @@ FOOT_BODIES = "lower_leg_link.*"  # lower_leg_link and lower_leg_link_2: the fee
 class TrotterPolicyObsCfg(ObsGroup):
     """What the real robot can measure (and nothing else)."""
 
-    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.05, n_max=0.05))
-    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.2, n_max=0.2))
+    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.1, n_max=0.1))
+    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.5, n_max=0.5))
     velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
     joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
     joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.05, n_max=0.05))
@@ -143,8 +147,14 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         # draw only the first few robots; the default (None) draws all of them, which makes the viewer lag at 4096 envs
         self.sim.visualizer_cfgs.max_visible_envs = VISIBLE_ENVS
 
-        # --- actions: servo position targets around the standing pose ---
-        self.actions.joint_pos.scale = 0.25
+        # --- actions: servo position targets around the standing pose, arriving a little late ---
+        self.actions.joint_pos = DelayedJointPositionActionCfg(
+            asset_name="robot",
+            joint_names=[".*"],
+            scale=0.25,
+            use_default_offset=True,
+            buffer_length=MAX_DELAY_STEPS,
+        )
 
         # --- commands: a small, slow robot ---
         cmd = self.commands.base_velocity
@@ -278,6 +288,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             for i, sign in enumerate((-1.0, 1.0)):
                 address = f"commands.base_velocity.ranges.{axis}[{i}]"
                 setattr(self.curriculum, f"{axis}_{i}", ramp(address, sign * start, sign * end))
+        self.curriculum.command_delay_ramp = ramp("actions.joint_pos.max_delay", 0.0, MAX_DELAY_STEPS)
 
         # --- terminations: the base touching the ground ends the episode ---
         self.terminations.base_contact.params["sensor_cfg"].body_names = [BASE_BODY]
@@ -311,6 +322,9 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         for axis in COMMAND_LIMITS:
             for i in range(2):
                 setattr(self.curriculum, f"{axis}_{i}", None)
+        # and with the full delay
+        self.actions.joint_pos.max_delay = MAX_DELAY_STEPS
+        self.curriculum.command_delay_ramp = None
 
 
 @configclass
