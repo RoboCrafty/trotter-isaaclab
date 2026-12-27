@@ -13,7 +13,6 @@ to the same position actuators the policy uses, at the log's 100 Hz. The result 
 
 import argparse
 import contextlib
-import math
 import sys
 
 import numpy as np

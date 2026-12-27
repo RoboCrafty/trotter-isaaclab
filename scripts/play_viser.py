@@ -30,6 +30,7 @@ import torch
 # Register the tasks: Isaac Lab's own tasks and this project's (the `isaaclab` command does this for you).
 import isaaclab_tasks  # noqa: F401
 import trotter_isaaclab.tasks  # noqa: F401
+from trotter_isaaclab.tasks.velocity.config.trotter.env_cfg import BASE_BODY, VISIBLE_ENVS
 
 # Importing the play backend gives access to the same helpers `isaaclab play` uses.
 from isaaclab_rl.entrypoints.backends import play_rsl_rl as P
@@ -90,6 +91,108 @@ def _add_controls(server, ranges):
         fwd.value = side.value = turn.value = 0.0
 
     return lambda: (fwd.value, side.value, turn.value)
+
+
+def _to_torch(x):
+    import warp as wp
+
+    return x if isinstance(x, torch.Tensor) else wp.to_torch(x)
+
+
+class PushAndCamera:
+    """Viser panels to push one robot with a chosen force, and to make the camera follow a robot.
+
+    Everything is read in the simulation loop (``update``), so no physics call happens in a Viser callback.
+    """
+
+    DIRECTIONS = ("Forward", "Backward", "Left", "Right")
+
+    def __init__(self, server, task, base_body: str, visible_envs: int):
+        self.server, self.task = server, task
+        self.robot = task.scene["robot"]
+        self.base_id = self.robot.find_bodies(base_body)[0][0]
+        gui = server.gui
+        n = max(visible_envs, 1)
+        with gui.add_folder("Selected robot"):
+            self.robot_idx = gui.add_slider("Robot number", min=0, max=max(n - 1, 1), step=1, initial_value=0)
+            self.follow = gui.add_checkbox("Camera follows robot", initial_value=False)
+            self.distance = gui.add_slider("Camera distance [m]", min=0.15, max=3.0, step=0.05, initial_value=0.8)
+            zoom = gui.add_button("Zoom to robot")
+        with gui.add_folder("Push"):
+            self.force = gui.add_slider("Force [N]", min=0.0, max=20.0, step=0.1, initial_value=3.0)
+            self.duration = gui.add_slider("Duration [s]", min=0.02, max=1.0, step=0.01, initial_value=0.1)
+            self.direction = gui.add_dropdown("Direction (robot's heading)", self.DIRECTIONS, initial_value="Forward")
+            push = gui.add_button("Push selected robot")
+            push_all = gui.add_button("Push all robots")
+        self._request = None  # (robot number or None for all, direction)
+        self._active = None  # (env ids, end time)
+        self._last_distance = self.distance.value
+        self._zoom_requested = False
+
+        @push.on_click
+        def _(_e):
+            self._request = (int(self.robot_idx.value), self.direction.value)
+
+        @push_all.on_click
+        def _(_e):
+            self._request = (None, self.direction.value)
+
+        @zoom.on_click
+        def _(_e):
+            self.follow.value = True
+            self._zoom_requested = True
+
+    def _heading(self, env_ids):
+        q = _to_torch(self.robot.data.root_quat_w)[env_ids]  # (x, y, z, w)
+        x, y, z, w = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+        return torch.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+
+    def _set_force(self, env_ids, force_w):
+        self.robot.permanent_wrench_composer.set_forces_and_torques_index(
+            forces=force_w.reshape(len(env_ids), 1, 3),
+            body_ids=[self.base_id],
+            env_ids=env_ids,
+            is_global=True,
+        )
+
+    def _start_push(self, which, direction):
+        device = self.task.device
+        env_ids = torch.arange(self.task.num_envs, device=device) if which is None else torch.tensor([which], device=device)
+        angle = self._heading(env_ids) + {"Forward": 0.0, "Backward": math.pi, "Left": math.pi / 2, "Right": -math.pi / 2}[direction]
+        force = torch.stack([torch.cos(angle), torch.sin(angle), torch.zeros_like(angle)], dim=-1) * float(self.force.value)
+        self._set_force(env_ids, force)
+        self._active = (env_ids, time.time() + float(self.duration.value))
+
+    def update(self) -> None:
+        """Call once per simulation step, before ``env.step``."""
+        if self._request is not None:
+            which, direction = self._request
+            self._request = None
+            if self._active is not None:  # a push is still running: replace it
+                self._set_force(self._active[0], torch.zeros((len(self._active[0]), 3), device=self.task.device))
+            self._start_push(which, direction)
+        if self._active is not None and time.time() >= self._active[1]:
+            env_ids = self._active[0]
+            self._set_force(env_ids, torch.zeros((len(env_ids), 3), device=self.task.device))
+            self._active = None
+        if self.follow.value:
+            self._follow_camera()
+
+    def _follow_camera(self) -> None:
+        idx = min(int(self.robot_idx.value), self.task.num_envs - 1)
+        target = _to_torch(self.robot.data.root_pos_w)[idx].cpu().numpy().astype("float64")
+        distance = float(self.distance.value)
+        for client in self.server.get_clients().values():
+            cam = client.camera
+            offset = np.array(cam.position, dtype="float64") - np.array(cam.look_at, dtype="float64")  # keeps the user's angle
+            norm = np.linalg.norm(offset)
+            if norm < 1e-6:
+                offset, norm = np.array([0.6, -0.8, 0.4]), 1.0
+            if self._zoom_requested or distance != self._last_distance:
+                offset = offset / norm * distance
+            cam.look_at = tuple(target)
+            cam.position = tuple(target + offset)
+        self._last_distance, self._zoom_requested = distance, False
 
 
 def main() -> None:
