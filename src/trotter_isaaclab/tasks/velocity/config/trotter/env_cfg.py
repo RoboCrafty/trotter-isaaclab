@@ -30,7 +30,7 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
-from .rewards import feet_slide_sole, feet_swing_clearance
+from .rewards import feet_slide_sole, feet_swing_clearance, velocity_tracking_avg
 from .terrain import TROTTER_ROUGH_TERRAINS_CFG
 
 # --- walking style (see the rewards in TrotterRoughEnvCfg) ---
@@ -38,13 +38,21 @@ FOOT_CLEARANCE = 0.03
 """Swing foot height above the stance foot that earns the full clearance reward [m]. Stairs go up to 4 cm."""
 
 STEP_TIME = 0.3
-"""Single-stance duration that earns the full air-time reward [s]. Natural step time scaled to Trotter's size
-(about 0.3 s from leg-length scaling of human walking; ANYmal-sized defaults give shorter, faster steps)."""
+"""Steps with a shorter swing than this are penalized [s]. Natural step time scaled to Trotter's size
+(about 0.3 s from leg-length scaling of human walking)."""
 
+AVERAGE_WINDOW = 1.0
+"""Velocity tracking is judged on the average over this time [s], so rocking in place does not count."""
+
+HISTORY = 4
+"""Samples of each proprioceptive observation the policy gets: the current one and the 3 before it."""
+
+# --- learn to walk first; then phase in the step rules and faster commands ---
 STEPS_PER_ITERATION = 24  # must match num_steps_per_env in the PPO config
-RAMP_ITERATIONS = 1500
-RAMP_STEPS = RAMP_ITERATIONS * STEPS_PER_ITERATION
-"""The new, stricter rewards are phased in linearly over this many environment steps, from the start of a run."""
+RAMP_START = 2000 * STEPS_PER_ITERATION
+RAMP_END = 4000 * STEPS_PER_ITERATION
+COMMAND_LIMITS = {"lin_vel_x": (0.3, 0.4), "lin_vel_y": (0.2, 0.35), "ang_vel_z": (0.8, 1.0)}
+"""Largest commanded speed in either direction [m/s, m/s, rad/s]: (before the ramp, after it)."""
 
 VISER_PORT = 8081
 """Port of the browser viewer (Isaac Lab's default is 8080)."""
@@ -62,12 +70,12 @@ FOOT_BODIES = "lower_leg_link.*"  # lower_leg_link and lower_leg_link_2: the fee
 class TrotterPolicyObsCfg(ObsGroup):
     """What the real robot can measure (and nothing else)."""
 
-    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.05, n_max=0.05))
-    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.2, n_max=0.2))
+    imu_ang_vel = ObsTerm(func=mdp.imu_ang_vel, noise=Unoise(n_min=-0.05, n_max=0.05), history_length=HISTORY)
+    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.2, n_max=0.2), history_length=HISTORY)
     velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
-    joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01))
-    joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.05, n_max=0.05))
-    actions = ObsTerm(func=mdp.last_action)
+    joint_pos = ObsTerm(func=mdp.joint_pos_rel, noise=Unoise(n_min=-0.01, n_max=0.01), history_length=HISTORY)
+    joint_vel = ObsTerm(func=mdp.joint_vel_rel, noise=Unoise(n_min=-0.05, n_max=0.05), history_length=HISTORY)
+    actions = ObsTerm(func=mdp.last_action, history_length=HISTORY)
 
     def __post_init__(self):
         self.enable_corruption = True
@@ -128,21 +136,26 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         cmd = self.commands.base_velocity
         cmd.heading_command = False
         cmd.rel_standing_envs = 0.02  # fraction of envs told to stand still (Isaac Lab default)
-        cmd.ranges.lin_vel_x = (-0.3, 0.3)
-        cmd.ranges.lin_vel_y = (-0.2, 0.2)
-        cmd.ranges.ang_vel_z = (-0.8, 0.8)
+        cmd.ranges.lin_vel_x, cmd.ranges.lin_vel_y, cmd.ranges.ang_vel_z = [
+            (-start, start) for start, _ in COMMAND_LIMITS.values()
+        ]
 
         # --- rewards: biped version of the stock set ---
         r = self.rewards
+        # tracking is judged on the average velocity, and the error also costs something, so standing still does
+        track = {"command_name": "base_velocity", "window_s": AVERAGE_WINDOW}
         r.track_lin_vel_xy_exp.weight = 1.5
-        r.track_lin_vel_xy_exp.params["std"] = 0.2
+        r.track_lin_vel_xy_exp.func = velocity_tracking_avg
+        r.track_lin_vel_xy_exp.params = {**track, "axis": "xy", "std": 0.2}
         r.track_ang_vel_z_exp.weight = 0.75
-        r.track_ang_vel_z_exp.params["std"] = 0.3
+        r.track_ang_vel_z_exp.func = velocity_tracking_avg
+        r.track_ang_vel_z_exp.params = {**track, "axis": "yaw", "std": 0.3}
+        r.lin_vel_error = RewTerm(func=velocity_tracking_avg, weight=-1.0, params={**track, "axis": "xy"})
+        r.ang_vel_error = RewTerm(func=velocity_tracking_avg, weight=-0.5, params={**track, "axis": "yaw"})
         r.flat_orientation_l2.weight = -2.0
         r.dof_torques_l2.weight = -0.005  # torques here are ~0.5 N.m, not ~50
         r.action_rate_l2.weight = -0.02
         r.undesired_contacts = None
-        # ramped from 0.2 s to STEP_TIME: longer single stance means fewer, longer steps
         r.feet_air_time = RewTerm(
             func=mdp.feet_air_time_positive_biped,
             weight=1.0,
@@ -172,8 +185,8 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "target_height": FOOT_CLEARANCE,
             },
         )
-        # costs each step shorter than STEP_TIME, at touchdown. Raising the threshold above cannot do that while
-        # swings are far shorter than it. Fires once per step, hence the large weight (ramped from 0.01 to 8).
+        # costs each step shorter than STEP_TIME, at touchdown. Fires once per step, hence the large weight
+        # (ramped from 0.01 to 4).
         r.feet_short_steps = RewTerm(
             func=mdp.feet_air_time,
             weight=0.01,
@@ -185,12 +198,12 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         )
         r.joint_deviation_hip_roll = RewTerm(
             func=mdp.joint_deviation_l1,
-            weight=-0.1,
+            weight=-0.3,  # keeps the legs from angling inwards
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_hip_.*"])},
         )
         r.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-20.0)
 
-        # --- curriculum: phase in the stricter walking-style rewards so training does not collapse ---
+        # --- curriculum: walk first, then phase in the step rules and faster commands ---
         def ramp(address: str, start: float, end: float) -> CurrTerm:
             return CurrTerm(
                 func=mdp.modify_term_cfg,
@@ -200,16 +213,19 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                     "modify_params": {
                         "initial_value": start,
                         "final_value": end,
-                        "start_step": 0,
-                        "end_step": RAMP_STEPS,
+                        "start_step": RAMP_START,
+                        "end_step": RAMP_END,
                     },
                 },
             )
 
         self.curriculum.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0)
         self.curriculum.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5)
-        self.curriculum.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME)
-        self.curriculum.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 8.0)
+        self.curriculum.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 4.0)
+        for axis, (start, end) in COMMAND_LIMITS.items():
+            for i, sign in enumerate((-1.0, 1.0)):
+                address = f"commands.base_velocity.ranges.{axis}[{i}]"
+                setattr(self.curriculum, f"{axis}_{i}", ramp(address, sign * start, sign * end))
 
         # --- terminations: the base touching the ground ends the episode ---
         self.terminations.base_contact.params["sensor_cfg"].body_names = [BASE_BODY]
@@ -235,6 +251,14 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
     def play_mode(self):
         super().play_mode()
         self.scene.num_envs = 16
+        # play with the final command limits (the ramp would restart from the narrow ones)
+        cmd = self.commands.base_velocity
+        cmd.ranges.lin_vel_x, cmd.ranges.lin_vel_y, cmd.ranges.ang_vel_z = [
+            (-end, end) for _, end in COMMAND_LIMITS.values()
+        ]
+        for axis in COMMAND_LIMITS:
+            for i in range(2):
+                setattr(self.curriculum, f"{axis}_{i}", None)
 
 
 @configclass
