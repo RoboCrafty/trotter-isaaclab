@@ -48,8 +48,9 @@ def _sole_state(env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: S
 
 
 def progress(env: ManagerBasedRLEnv, command_name: str, axis: str) -> torch.Tensor:
-    """Share of the asked speed the robot moves at, in the asked direction: -1 to 1, and 0 if nothing is asked
-    along ``axis`` (``"xy"`` or ``"yaw"``).
+    """How much of the asked speed the robot moves at, in the asked direction: 1 at exactly that speed, falling
+    off again above it (0 at twice the speed), -1 to 1, and 0 if nothing is asked along ``axis`` (``"xy"`` or
+    ``"yaw"``).
 
     Linear in the velocity, so the wobble of stepping averages out. The tracking rewards alone pay more for
     standing still than for turning on the spot.
@@ -62,6 +63,7 @@ def progress(env: ManagerBasedRLEnv, command_name: str, axis: str) -> torch.Tens
         want, got = command[:, 2:3], data.root_ang_vel_b.torch[:, 2:3]
     size = torch.linalg.norm(want, dim=1)
     share = (want * got).sum(1) / size.square().clamp(min=1.0e-6)
+    share = torch.where(share > 1.0, 2.0 - share, share)  # faster than asked is a miss too
     return share.clamp(-1.0, 1.0) * (size > 0.1)
 
 

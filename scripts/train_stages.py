@@ -105,6 +105,20 @@ STAGES = [
             "env.observations.policy.joint_vel.params.max_delay": 0.5,
         },
     ),
+    (
+        "11_posture_steps",
+        3000,
+        "Stand straighter, lift the feet, step slower; no points for going too fast; harder pushes",
+        {
+            "env.rewards.flat_orientation_l2.weight": -4.0,
+            "env.rewards.feet_air_time.weight": 2.5,
+            "env.curriculum.feet_clearance_ramp.params.modify_params.final_value": 1.5,
+            # pushes are along the world's axes and robots face any way, so "sideways" cannot be set on its own
+            "env.events.push_robot.interval_range_s": [4.0, 8.0],
+            **{f"env.events.push_robot.params.velocity_range.{a}": [-0.4, 0.4] for a in ("x", "y")},
+            **{f"env.events.push_robot.params.velocity_range.{a}": [-0.6, 0.6] for a in ("roll", "pitch")},
+        },
+    ),
 ]
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
