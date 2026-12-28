@@ -54,6 +54,14 @@ class MixedVelocityCommand(UniformVelocityCommand):
         asked = torch.linalg.norm(self.vel_command_b[:, :2], dim=1) / speed + self.vel_command_b[:, 2].abs() / turn
         self._score_sum += (1.0 - miss / asked.clamp(min=self.cfg.score_floor)).clamp(0.0, 1.0)
 
+    def following(self) -> torch.Tensor:
+        """How much of the asked speed the robot moves at in the asked direction, 0 to 1, averaged as for
+        ``follow_score``. Forward, sideways and turning count together, each relative to ``score_scale``."""
+        speed, turn = self.cfg.score_scale
+        scale = self.vel_command_b.new_tensor([speed, speed, turn])
+        want, got = self.vel_command_b / scale, self._smooth_vel / scale
+        return ((want * got).sum(1) / want.square().sum(1).clamp(min=1.0e-6)).clamp(0.0, 1.0)
+
     def _resample_command(self, env_ids: Sequence[int]):
         super()._resample_command(env_ids)
         ids = torch.arange(self.num_envs, device=self.device)[env_ids]
