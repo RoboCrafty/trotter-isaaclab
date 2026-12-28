@@ -133,6 +133,12 @@ STAGES = [
             "env.curriculum.stand_posture_ramp.params.modify_params.final_value": -1.0,
         },
     ),
+    (
+        "13_soft_landing",
+        2000,
+        "Put the feet down more gently: pushing on the floor with over 18 N costs",
+        {"env.rewards.feet_impact.weight": -0.1},
+    ),
 ]
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
@@ -198,6 +204,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("stage", type=int, nargs="?", help="number of the stage to run; none lists them")
     ap.add_argument("--more", action="store_true", help="continue this stage from where it stopped")
+    ap.add_argument("--start", type=Path, help="continue from this model, not the previous stage's last one")
     ap.add_argument("--iterations", type=int, help="instead of the stage's own (for a quick try)")
     ap.add_argument("--num_envs", type=int, default=4096)
     a = ap.parse_args()
@@ -207,10 +214,10 @@ def main():
         return
 
     name, iterations, what, _ = STAGES[a.stage - 1]
-    previous = None
+    previous = a.start
     if a.more:
         previous = last_model(name)
-    elif a.stage > 1:
+    elif a.stage > 1 and not a.start:
         previous = last_model(STAGES[a.stage - 2][0])
     out = Path("logs/stages", f"{name}_after_{previous.stem}" if a.more else name)
     out.mkdir(parents=True, exist_ok=True)

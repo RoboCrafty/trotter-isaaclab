@@ -304,6 +304,12 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "tolerance": FOOT_TILT_LIMIT,
             },
         )
+        # hits harder than 1.5 times the robot's weight, off until a stage raises the weight (see train_stages.py)
+        r.feet_impact = RewTerm(
+            func=mdp.contact_forces,
+            weight=0.0,
+            params={"sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES), "threshold": 18.0},
+        )
         r.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-20.0)
 
         # --- curriculum: one change at a time, see the schedule at the top of the file ---
