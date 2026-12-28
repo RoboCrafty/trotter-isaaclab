@@ -113,7 +113,6 @@ HARDEN_EASY = {
     "gyro_gain_low": 1.0,
     "gyro_gain_high": 1.0,
     "joint_offset": 0.0,
-    "action_rate": -0.02,
     "push_interval_low": 10.0,
     "push_interval_high": 15.0,
     "push_x": 0.15,
@@ -128,7 +127,6 @@ HARDEN_FULL = {
     "gyro_gain_low": GYRO_GAIN[0],
     "gyro_gain_high": GYRO_GAIN[1],
     "joint_offset": MAX_JOINT_OFFSET,
-    "action_rate": -0.05,
     "push_interval_low": 5.0,
     "push_interval_high": 10.0,
     "push_x": 0.25,
@@ -249,13 +247,13 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         )
         r.flat_orientation_l2.weight = -4.0  # at -2 it learns to lean back: that costs almost nothing
         r.dof_torques_l2.weight = -0.005  # torques here are ~0.5 N.m, not ~50
-        r.action_rate_l2.weight = -0.05  # gentle moves: a twitchy policy shakes the real robot
+        r.action_rate_l2.weight = -0.02
         r.undesired_contacts = None
         # pays for time on one foot, up to the threshold (ramped from 0.2 s to STEP_TIME). This is what makes
         # steps longer: fining short steps instead made a learning robot stop stepping altogether.
         r.feet_air_time = RewTerm(
             func=mdp.feet_air_time_positive_biped,
-            weight=1.0,
+            weight=2.5,
             params={
                 "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
                 "command_name": "base_velocity",
@@ -271,7 +269,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "asset_cfg": SceneEntityCfg("robot", body_names=FOOT_BODIES),
             },
         )
-        # weight ramped from 0.01 to 0.5 (a term with weight 0 is never evaluated)
+        # weight ramped from 0.01 to 1.5 (a term with weight 0 is never evaluated)
         r.feet_clearance = RewTerm(
             func=feet_swing_clearance,
             weight=0.01,
@@ -319,7 +317,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             weight=-0.1,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names=["joint_knee_.*"]), "limit": KNEE_LIMIT},
         )
-        # weights ramped from -0.05 to -0.5 and from -0.1 to -1
+        # weights ramped from -0.05 to -0.5 and from -0.1 to -2
         r.stand_posture = RewTerm(
             func=stand_posture,
             weight=-0.05,
@@ -364,14 +362,14 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             },
         )
         c.feet_slide_ramp = ramp("rewards.feet_slide.weight", -0.1, -1.0, STEP_RAMP)
-        c.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 0.5, STEP_RAMP)
+        c.feet_clearance_ramp = ramp("rewards.feet_clearance.weight", 0.01, 1.5, STEP_RAMP)
         c.step_time_ramp = ramp("rewards.feet_air_time.params.threshold", 0.2, STEP_TIME, STEP_RAMP)
         c.short_steps_ramp = ramp("rewards.feet_short_steps.weight", 0.01, 8.0, SHORT_STEP_RAMP)
         c.feet_spacing_ramp = ramp("rewards.feet_too_close.weight", -0.5, -5.0, POSTURE_RAMP)
         c.thigh_bend_ramp = ramp("rewards.thigh_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
         c.knee_bend_ramp = ramp("rewards.knee_bent_too_far.weight", -0.1, -1.0, POSTURE_RAMP)
         c.stand_posture_ramp = ramp("rewards.stand_posture.weight", -0.05, -0.5, POSTURE_RAMP)
-        c.flat_feet_ramp = ramp("rewards.feet_tilted.weight", -0.1, -1.0, POSTURE_RAMP)
+        c.flat_feet_ramp = ramp("rewards.feet_tilted.weight", -0.1, -2.0, POSTURE_RAMP)
         for axis, (start, end) in COMMAND_LIMITS.items():
             for i, sign in enumerate((-1.0, 1.0)):
                 address = f"commands.base_velocity.ranges.{axis}[{i}]"

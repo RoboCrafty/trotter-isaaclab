@@ -15,7 +15,7 @@ they get easier again. In between they stay as they are."""
 
 
 class harden(ManagerTermBase):
-    """Take sensor faults, pushes, joint zero errors and the smoothness penalty from ``easy`` to ``full``.
+    """Take sensor faults, pushes and joint zero errors from ``easy`` to ``full``.
 
     Nothing changes before environment step ``start``. After it, the level only rises while the robots stay up,
     taking at least ``duration`` steps from 0 to 1. Both dicts have the same keys (see ``HARDEN_EASY`` in the
@@ -50,7 +50,6 @@ class harden(ManagerTermBase):
         terms["imu_ang_vel"].params["gain_range"] = (now["gyro_gain_low"], now["gyro_gain_high"])
 
         env.action_manager.get_term("joint_pos").cfg.max_joint_offset = now["joint_offset"]
-        env.reward_manager.get_term_cfg("action_rate_l2").weight = now["action_rate"]
 
         push = env.event_manager.get_term_cfg("push_robot")
         push.interval_range_s = (now["push_interval_low"], now["push_interval_high"])
