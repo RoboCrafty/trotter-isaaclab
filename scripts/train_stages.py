@@ -119,6 +119,17 @@ STAGES = [
             **{f"env.events.push_robot.params.velocity_range.{a}": [-0.6, 0.6] for a in ("roll", "pitch")},
         },
     ),
+    (
+        "12_upright_stride",
+        2000,
+        "Stand upright, lift the feet higher, longer steps",
+        {
+            "env.rewards.stand_tilted.weight": -4.0,
+            "env.rewards.feet_clearance.params.target_height": 0.045,
+            "env.curriculum.step_time_ramp.params.modify_params.final_value": 0.35,
+            "env.rewards.feet_short_steps.params.threshold": 0.35,
+        },
+    ),
 ]
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
@@ -241,6 +252,7 @@ def main():
 
     model = last_model(name)
     check = ["isaaclab", "-p", "scripts/gait_report.py", "--checkpoint", str(model.resolve())]
+    overrides = [o for o in overrides if not o.startswith("env.events.push_robot")]  # the check has no pushes
     flat = check + ["--task", FLAT]  # the gait is judged on flat ground, so that all stages compare
     gait = run(flat + ["--output", str((out / "gait.png").resolve())] + overrides, out / "gait.txt")
     if a.stage > 1:

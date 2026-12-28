@@ -93,6 +93,15 @@ def stand_posture(env: ManagerBasedRLEnv, command_name: str, asset_cfg: SceneEnt
     return angle[:, asset_cfg.joint_ids].abs().sum(dim=1) * ~_moving(env, command_name)
 
 
+def stand_tilted(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """Penalize the body's tilt from upright (its sine), only while told to stand still.
+
+    Unlike ``mdp.flat_orientation_l2`` (the sine squared), it still pulls when the tilt is small.
+    """
+    tilt = env.scene["robot"].data.projected_gravity_b.torch[:, :2]
+    return tilt.norm(dim=1) * ~_moving(env, command_name)
+
+
 def feet_tilted(
     env: ManagerBasedRLEnv, sensor_cfg: SceneEntityCfg, asset_cfg: SceneEntityCfg, tolerance: float
 ) -> torch.Tensor:

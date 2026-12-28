@@ -43,6 +43,7 @@ from .rewards import (
     progress,
     short_steps,
     stand_posture,
+    stand_tilted,
 )
 from .terrain import TROTTER_ROUGH_TERRAINS_CFG
 
@@ -288,6 +289,8 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             weight=-0.05,
             params={"command_name": "base_velocity", "asset_cfg": SceneEntityCfg("robot")},
         )
+        # off until a stage raises the weight (see train_stages.py)
+        r.stand_tilted = RewTerm(func=stand_tilted, weight=0.0, params={"command_name": "base_velocity"})
         r.feet_tilted = RewTerm(
             func=feet_tilted,
             weight=-0.1,
