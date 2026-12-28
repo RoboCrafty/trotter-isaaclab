@@ -24,12 +24,16 @@ echo "Found $mac, pairing..."
 {
     echo "agent NoInputNoOutput"; echo "default-agent"; echo "pairable on"
     echo "pair $mac"; sleep 8
-    echo "trust $mac"; echo "connect $mac"; sleep 5
+    echo "connect $mac"; sleep 5
     echo "quit"
 } | bluetoothctl >/dev/null
-if bluetoothctl info "$mac" | grep -q "Bonded: yes"; then
-    echo "Paired and stored. $(bluetoothctl info "$mac" | grep Connected | tr -d '\t')"
+# Trust it on its own, after pairing: without trust the Pi denies the controller when it connects.
+bluetoothctl trust "$mac" >/dev/null
+info=$(bluetoothctl info "$mac")
+if grep -q "Bonded: yes" <<<"$info" && grep -q "Trusted: yes" <<<"$info"; then
+    echo "Paired, stored and trusted. $(grep Connected <<<"$info" | tr -d '\t')"
+    echo "If it says \"Connected: no\", press PS once."
 else
-    echo "Pairing did not stick (not bonded). Put the controller in pairing mode and run this again."
+    echo "Pairing did not stick (not bonded or not trusted). Put the controller in pairing mode and run this again."
     exit 1
 fi
