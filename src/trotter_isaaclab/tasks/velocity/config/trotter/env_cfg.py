@@ -33,7 +33,7 @@ from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
 from .actions import DelayedJointPositionActionCfg
 from .commands import MixedVelocityCommandCfg
-from .observations import imu_ang_vel_gain, joint_pos_offset, joint_vel_from_positions
+from .observations import imu_ang_vel_gain, imu_lin_acc_delayed, joint_pos_offset, joint_vel_from_positions
 from .rewards import (
     feet_slide_sole,
     feet_swing_clearance,
@@ -97,17 +97,33 @@ FOOT_BODIES = "lower_leg_link.*"  # lower_leg_link and lower_leg_link_2: the fee
 class TrotterPolicyObsCfg(ObsGroup):
     """What the real robot can measure (and nothing else)."""
 
+    # max_delay: how late a reading can be [policy steps of 20 ms]; 0 until a stage raises it (train_stages.py)
     imu_ang_vel = ObsTerm(
         func=imu_ang_vel_gain,
-        params={"gain_range": (1.0, 1.0)},
+        params={"gain_range": (1.0, 1.0), "max_delay": 0.0},
         noise=Unoise(n_min=-0.05, n_max=0.05),
         history_length=HISTORY,
     )
-    imu_lin_acc = ObsTerm(func=mdp.imu_lin_acc, noise=Unoise(n_min=-0.2, n_max=0.2), history_length=HISTORY)
+    imu_lin_acc = ObsTerm(
+        func=imu_lin_acc_delayed,
+        params={"max_delay": 0.0},
+        noise=Unoise(n_min=-0.2, n_max=0.2),
+        history_length=HISTORY,
+    )
     velocity_commands = ObsTerm(func=mdp.generated_commands, params={"command_name": "base_velocity"})
-    joint_pos = ObsTerm(func=joint_pos_offset, noise=Unoise(n_min=-0.01, n_max=0.01), history_length=HISTORY)
+    joint_pos = ObsTerm(
+        func=joint_pos_offset,
+        params={"max_delay": 0.0},
+        noise=Unoise(n_min=-0.01, n_max=0.01),
+        history_length=HISTORY,
+    )
     # from positions, as the Pi measures it: the servos' own speed reading lags too much
-    joint_vel = ObsTerm(func=joint_vel_from_positions, noise=Unoise(n_min=-0.05, n_max=0.05), history_length=HISTORY)
+    joint_vel = ObsTerm(
+        func=joint_vel_from_positions,
+        params={"max_delay": 0.0},
+        noise=Unoise(n_min=-0.05, n_max=0.05),
+        history_length=HISTORY,
+    )
     actions = ObsTerm(func=mdp.last_action, history_length=HISTORY)
 
     def __post_init__(self):

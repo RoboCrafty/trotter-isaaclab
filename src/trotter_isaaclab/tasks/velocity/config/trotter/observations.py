@@ -12,7 +12,48 @@ from isaaclab.managers import ManagerTermBase, ObservationTermCfg
 from isaaclab_tasks.core.velocity import mdp
 
 
-class imu_ang_vel_gain(ManagerTermBase):
+class _Delay:
+    """A reading as it was some time ago: each robot draws how long at each reset, from 0 to ``max_delay`` policy
+    steps (at most 2), and gets the value in between two samples."""
+
+    def __init__(self, num_envs: int, size: int, device: str):
+        self.samples = torch.zeros(num_envs, 3, size, device=device)  # newest first
+        self.draw = torch.zeros(num_envs, device=device)
+        self.fresh = torch.ones(num_envs, dtype=torch.bool, device=device)
+        self.step = -1
+
+    def reset(self, env_ids):
+        self.fresh[slice(None) if env_ids is None else env_ids] = True
+
+    def __call__(self, env: ManagerBasedRLEnv, value: torch.Tensor, max_delay: float) -> torch.Tensor:
+        if env.common_step_counter != self.step:  # one new sample per policy step
+            self.step = env.common_step_counter
+            self.samples = self.samples.roll(1, 1)
+        self.samples[:, 0] = value
+        if self.fresh.any():
+            self.samples[self.fresh] = value[self.fresh, None]
+            self.draw[self.fresh] = torch.rand_like(self.draw[self.fresh])
+            self.fresh[:] = False
+        delay = self.draw * max_delay
+        newer = delay.long().clamp(max=1)
+        rows = torch.arange(len(value), device=value.device)
+        return torch.lerp(self.samples[rows, newer], self.samples[rows, newer + 1], (delay - newer)[:, None])
+
+
+class _DelayedReading(ManagerTermBase):
+    """An observation that arrives late by up to ``max_delay`` policy steps (0: not at all)."""
+
+    size = 3
+
+    def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._delay = _Delay(env.num_envs, self.size, env.device)
+
+    def reset(self, env_ids=None):
+        self._delay.reset(env_ids)
+
+
+class imu_ang_vel_gain(_DelayedReading):
     """The gyro times a gain per axis, drawn for each robot at each reset.
 
     The real body and IMU mount shake more, or less, than the simulated ones.
@@ -23,19 +64,37 @@ class imu_ang_vel_gain(ManagerTermBase):
         self._gain = torch.ones(env.num_envs, 3, device=env.device)
 
     def reset(self, env_ids=None):
+        super().reset(env_ids)
         ids = slice(None) if env_ids is None else env_ids
         self._gain[ids] = torch.empty_like(self._gain[ids]).uniform_(*self.cfg.params["gain_range"])
 
-    def __call__(self, env: ManagerBasedRLEnv, gain_range: tuple[float, float]) -> torch.Tensor:
-        return mdp.imu_ang_vel(env) * self._gain
+    def __call__(self, env: ManagerBasedRLEnv, gain_range: tuple[float, float], max_delay: float = 0.0) -> torch.Tensor:
+        return self._delay(env, mdp.imu_ang_vel(env), max_delay) * self._gain
 
 
-def joint_pos_offset(env: ManagerBasedRLEnv) -> torch.Tensor:
-    """Joint positions as the servos report them: off by each joint's zero error (see the action term)."""
-    return mdp.joint_pos_rel(env) - env.action_manager.get_term("joint_pos").joint_offset
+class imu_lin_acc_delayed(_DelayedReading):
+    """The accelerometer, late."""
+
+    def __call__(self, env: ManagerBasedRLEnv, max_delay: float = 0.0) -> torch.Tensor:
+        return self._delay(env, mdp.imu_lin_acc(env), max_delay)
 
 
-def joint_vel_from_positions(env: ManagerBasedRLEnv) -> torch.Tensor:
+class joint_pos_offset(_DelayedReading):
+    """Joint positions as the servos report them: late, and off by each joint's zero error (see the action term)."""
+
+    size = 6
+
+    def __call__(self, env: ManagerBasedRLEnv, max_delay: float = 0.0) -> torch.Tensor:
+        offset = env.action_manager.get_term("joint_pos").joint_offset
+        return self._delay(env, mdp.joint_pos_rel(env), max_delay) - offset
+
+
+class joint_vel_from_positions(_DelayedReading):
     """Joint speed as the Raspberry Pi measures it: the change of position over the last policy step."""
-    previous = env.action_manager.get_term("joint_pos").previous_joint_pos
-    return (env.scene["robot"].data.joint_pos.torch - previous) / env.step_dt
+
+    size = 6
+
+    def __call__(self, env: ManagerBasedRLEnv, max_delay: float = 0.0) -> torch.Tensor:
+        previous = env.action_manager.get_term("joint_pos").previous_joint_pos
+        speed = (env.scene["robot"].data.joint_pos.torch - previous) / env.step_dt
+        return self._delay(env, speed, max_delay)

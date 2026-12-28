@@ -94,6 +94,17 @@ STAGES = [
     ),
     ("8_full_noise", 1500, "Noisier sensors: full", noise(0.5, 2.0, 0.02, 0.5, [0.7, 1.7])),
     ("9_pushes", 1500, "Stronger pushes, also twisting, and tilted starts", PUSHES),
+    (
+        "10_sensor_delay",
+        2000,
+        "IMU readings 0 to 30 ms old, joint readings 0 to 10 ms",
+        {
+            "env.observations.policy.imu_ang_vel.params.max_delay": 1.5,
+            "env.observations.policy.imu_lin_acc.params.max_delay": 1.5,
+            "env.observations.policy.joint_pos.params.max_delay": 0.5,
+            "env.observations.policy.joint_vel.params.max_delay": 0.5,
+        },
+    ),
 ]
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
