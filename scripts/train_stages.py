@@ -82,8 +82,14 @@ STAGES = [
     ("4_delay", 1500, "Commands 0 to 20 ms late", {"env.actions.joint_pos.max_delay": 1}),
     ("5_rough_ground", 3000, "Rough ground: bumps, slopes and steps of 1 to 4 cm (see ROUGH_FROM)", {}),
     ("6_some_noise", 1500, "Noisier sensors: half way", noise(0.25, 1.0, 0.015, 0.25, [0.85, 1.35])),
-    ("7_full_noise", 1500, "Noisier sensors: full", noise(0.5, 2.0, 0.02, 0.5, [0.7, 1.7])),
-    ("8_pushes", 1500, "Stronger pushes, also twisting, and tilted starts", PUSHES),
+    (
+        "7_single_commands",
+        1500,
+        "Half the commands are only forward, only sideways or only turning",
+        {"env.commands.base_velocity.rel_single_envs": 0.5},
+    ),
+    ("8_full_noise", 1500, "Noisier sensors: full", noise(0.5, 2.0, 0.02, 0.5, [0.7, 1.7])),
+    ("9_pushes", 1500, "Stronger pushes, also twisting, and tilted starts", PUSHES),
 ]
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start

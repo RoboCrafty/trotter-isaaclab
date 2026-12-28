@@ -32,6 +32,7 @@ from isaaclab_tasks.utils.presets import MultiBackendVisualizerCfg
 from trotter_isaaclab.assets.trotter import TROTTER_CFG
 
 from .actions import DelayedJointPositionActionCfg
+from .commands import MixedVelocityCommandCfg
 from .observations import imu_ang_vel_gain, joint_pos_offset, joint_vel_from_positions
 from .rewards import (
     feet_slide_sole,
@@ -169,6 +170,14 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         )
 
         # --- commands: a small, slow robot ---
+        # the stock commands, plus single-direction ones (off until rel_single_envs is raised: see train_stages.py)
+        stock = self.commands.base_velocity
+        self.commands.base_velocity = MixedVelocityCommandCfg(
+            asset_name=stock.asset_name,
+            resampling_time_range=stock.resampling_time_range,
+            debug_vis=stock.debug_vis,
+            ranges=stock.ranges,
+        )
         cmd = self.commands.base_velocity
         cmd.heading_command = False
         cmd.rel_standing_envs = 0.1  # fraction of envs told to stand still, so standing gets practiced
