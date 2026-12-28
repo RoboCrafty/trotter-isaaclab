@@ -15,8 +15,6 @@ import torch
 from isaaclab.managers import SceneEntityCfg
 from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
-from isaaclab_tasks.core.velocity import mdp
-
 from trotter_isaaclab.assets.trotter import FOOT_SOLE_POINTS
 
 if TYPE_CHECKING:
@@ -72,11 +70,6 @@ def progress(env: ManagerBasedRLEnv, command_name: str, axis: str) -> torch.Tens
 def _moving(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """True where the robot is told to move or to turn."""
     return torch.linalg.norm(env.command_manager.get_command(command_name), dim=1) > 0.1
-
-
-def _following(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
-    """How far the robot moves as asked, 0 to 1 (see ``MixedVelocityCommand.following``)."""
-    return env.command_manager.get_term(command_name).following()
 
 
 def short_steps(
@@ -164,15 +157,13 @@ def feet_swing_clearance(
     sensor_cfg: SceneEntityCfg,
     asset_cfg: SceneEntityCfg,
     target_height: float,
-    only_when_following: bool = False,
 ) -> torch.Tensor:
     """Reward lifting the swing foot, up to ``target_height`` [m], while the other foot is on the ground.
 
     A foot's height is that of its lowest sole point. The swing foot is measured relative to the stance foot,
     not the world, because the policy is blind and the terrain is not flat. The reward is 0 to 1:
     ``clamp(swing_z - stance_z, 0, target_height) / target_height``, and only while exactly one foot touches
-    the ground and it is told to move or turn. With ``only_when_following`` it is paid only as far as the robot
-    moves as asked, so that stepping high on the spot earns nothing.
+    the ground and it is told to move or turn.
     """
     contact_sensor = env.scene.sensors[sensor_cfg.name]
     in_contact = contact_sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0  # (N, 2)
@@ -184,18 +175,4 @@ def feet_swing_clearance(
     clearance = (swing_z - stance_z).clamp(min=0.0, max=target_height) / target_height
 
     single_stance = in_contact.sum(dim=1) == 1
-    reward = clearance * single_stance * _moving(env, command_name)
-    return reward * _following(env, command_name) if only_when_following else reward
-
-
-def feet_air_time(
-    env: ManagerBasedRLEnv,
-    command_name: str,
-    sensor_cfg: SceneEntityCfg,
-    threshold: float,
-    only_when_following: bool = False,
-) -> torch.Tensor:
-    """``mdp.feet_air_time_positive_biped``, which ``only_when_following`` pays only as far as the robot moves
-    as asked."""
-    reward = mdp.feet_air_time_positive_biped(env, command_name, threshold, sensor_cfg)
-    return reward * _following(env, command_name) if only_when_following else reward
+    return clearance * single_stance * _moving(env, command_name)

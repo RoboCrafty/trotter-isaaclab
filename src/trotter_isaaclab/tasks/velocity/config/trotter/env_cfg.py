@@ -35,7 +35,6 @@ from .actions import DelayedJointPositionActionCfg
 from .commands import MixedVelocityCommandCfg
 from .observations import imu_ang_vel_gain, imu_lin_acc_delayed, joint_pos_offset, joint_vel_from_positions
 from .rewards import (
-    feet_air_time,
     feet_slide_sole,
     feet_swing_clearance,
     feet_tilted,
@@ -219,13 +218,12 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         r.undesired_contacts = None
         # ramped from 0.2 s to STEP_TIME: longer single stance means fewer, longer steps
         r.feet_air_time = RewTerm(
-            func=feet_air_time,
+            func=mdp.feet_air_time_positive_biped,
             weight=1.0,
             params={
                 "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
                 "command_name": "base_velocity",
                 "threshold": 0.2,
-                "only_when_following": False,
             },
         )
         # weight ramped from -0.1 to -1.0
@@ -246,7 +244,6 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
                 "asset_cfg": SceneEntityCfg("robot", body_names=FOOT_BODIES),
                 "target_height": FOOT_CLEARANCE,
-                "only_when_following": False,
             },
         )
         r.joint_deviation_hip_roll = RewTerm(
