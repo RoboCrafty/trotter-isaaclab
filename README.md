@@ -9,7 +9,7 @@ The registered tasks are:
 ## Training in stages
 
 `scripts/train_stages.py` first learns to walk on an easy robot, then adds one difficulty per stage (robot
-variation, delay, sensor noise, pushes). The list at the top of the script records what each stage changes.
+variation, delay, rough ground, sensor noise, pushes). The list at the top of the script records what each stage changes.
 
 ```bash
 python scripts/train_stages.py      # list the stages

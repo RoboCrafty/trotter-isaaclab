@@ -7,8 +7,8 @@
 
 Stage 1 is the task as it is in env_cfg.py. Every later stage keeps what the earlier ones added, so STAGES is the
 whole record of what changed when. Results go to logs/stages/<stage>/: the training log, the gait table, the
-posture drawing, the shaky-sensor test (after stage 1) and the verdict. Nothing starts the next stage by itself:
-look at gait.png first.
+posture drawing, the shaky-sensor test (after stage 1) and the verdict; rough-ground stages also get the gait
+table on rough ground. Nothing starts the next stage by itself: look at gait.png first.
 """
 
 import argparse
@@ -18,7 +18,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-TASK, EXPERIMENT = "Trotter-Velocity-Flat-v0", "trotter_velocity_flat"
+FLAT, ROUGH = "Trotter-Velocity-Flat-v0", "Trotter-Velocity-Rough-v0"
+ROUGH_FROM = 5  # the first stage on rough ground (gentle bumps, 1 to 4 cm steps); it stays for the later ones
 
 
 def both(key: str, amount: float) -> dict:
@@ -79,9 +80,10 @@ STAGES = [
         variation([0.8, 1.2], [-0.045, 0.015], 0.015, 0.015, 0.01, [0.7, 1.3], 0.0524),
     ),
     ("4_delay", 1500, "Commands 0 to 20 ms late", {"env.actions.joint_pos.max_delay": 1}),
-    ("5_some_noise", 1500, "Noisier sensors: half way", noise(0.25, 1.0, 0.015, 0.25, [0.85, 1.35])),
-    ("6_full_noise", 1500, "Noisier sensors: full", noise(0.5, 2.0, 0.02, 0.5, [0.7, 1.7])),
-    ("7_pushes", 1500, "Stronger pushes, also twisting, and tilted starts", PUSHES),
+    ("5_rough_ground", 3000, "Rough ground: bumps, slopes and steps of 1 to 4 cm (see ROUGH_FROM)", {}),
+    ("6_some_noise", 1500, "Noisier sensors: half way", noise(0.25, 1.0, 0.015, 0.25, [0.85, 1.35])),
+    ("7_full_noise", 1500, "Noisier sensors: full", noise(0.5, 2.0, 0.02, 0.5, [0.7, 1.7])),
+    ("8_pushes", 1500, "Stronger pushes, also twisting, and tilted starts", PUSHES),
 ]
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
@@ -101,7 +103,7 @@ RAMPS += [f"{axis}_{i}" for axis in ("lin_vel_x", "lin_vel_y", "ang_vel_z") for 
 
 
 def last_model(stage: str) -> Path:
-    runs = sorted(Path("logs/rsl_rl", EXPERIMENT).glob(f"*_{stage}"))
+    runs = sorted(Path("logs/rsl_rl").glob(f"*/*_{stage}"), key=lambda p: p.name)  # names start with the time
     models = sorted(runs[-1].glob("model_*.pt"), key=lambda p: int(p.stem.split("_")[1])) if runs else []
     if not models:
         sys.exit(f"No model of stage {stage} yet: run it first.")
@@ -176,7 +178,7 @@ def main():
         "--rl_library",
         "rsl_rl",
         "--task",
-        TASK,
+        ROUGH if a.stage >= ROUGH_FROM else FLAT,
         "--num_envs",
         str(a.num_envs),
         "--max_iterations",
@@ -203,10 +205,14 @@ def main():
     run(train + overrides, out / "train.log")
 
     model = last_model(name)
-    check = ["isaaclab", "-p", "scripts/gait_report.py", "--task", TASK, "--checkpoint", str(model.resolve())]
-    gait = run(check + ["--output", str((out / "gait.png").resolve())] + overrides, out / "gait.txt")
+    check = ["isaaclab", "-p", "scripts/gait_report.py", "--checkpoint", str(model.resolve())]
+    flat = check + ["--task", FLAT]  # the gait is judged on flat ground, so that all stages compare
+    gait = run(flat + ["--output", str((out / "gait.png").resolve())] + overrides, out / "gait.txt")
     if a.stage > 1:
-        run(check + ["--shake_test"] + overrides, out / "shake.txt")
+        run(flat + ["--shake_test"] + overrides, out / "shake.txt")
+    if a.stage >= ROUGH_FROM:
+        rough = check + ["--task", ROUGH, "--output", str((out / "gait_rough.png").resolve())]
+        run(rough + overrides, out / "gait_rough.txt")
     result = verdict(gait)
     (out / "verdict.txt").write_text(f"{model}\n{result}\n")
     print(f"\nStage {a.stage} ({name}) done: {model}\n{result}\nLook at {out / 'gait.png'} before the next stage.")
