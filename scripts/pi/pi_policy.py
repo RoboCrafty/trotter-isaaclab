@@ -31,11 +31,14 @@ import argparse
 import collections
 import csv
 import http.server
+import itertools
 import json
 import math
 import os
 import queue
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
@@ -43,7 +46,17 @@ import time
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from servo_angles import JOINTS, TORQUE_ENABLE, open_port, read_state, send, torque_off, write_reg  # noqa: E402
+from servo_angles import (  # noqa: E402
+    JOINTS,
+    P_GAIN,
+    TORQUE_ENABLE,
+    open_port,
+    read_reg,
+    read_state,
+    send,
+    torque_off,
+    write_reg,
+)
 
 try:
     from gamepad import start_gamepad
@@ -205,6 +218,30 @@ def sync_write_targets(port, angles_deg):
         count = min(max(round(2048 + j["sign"] * (angle - j["ref"]) * 4096 / 360), 0), 4095)
         params += [j["id"], count & 0xFF, count >> 8, 0, 0, 0, 0]
     send(port, 0xFE, 0x83, params)
+
+
+##
+# Power
+##
+
+def power_log(path, logs):
+    """The Pi's own 5 V supply, 10 times a second, forced onto the SD card (and the run's logs with it): if the
+    Pi dies, the files still end where it happened."""
+    with open(path, "w") as file:
+        file.write("time,pi_5v\n")
+        for count in itertools.count():
+            try:
+                reply = subprocess.run(["vcgencmd", "pmic_read_adc", "EXT5V_V"], capture_output=True, text=True,
+                                       timeout=1, check=True).stdout
+                file.write(f"{time.strftime('%H:%M:%S')}.{int(time.time() * 10) % 10},{reply.split('=')[1][:-2]}\n")
+                file.flush()
+                os.fsync(file.fileno())
+                if count % 3 == 0:
+                    for log in logs:
+                        os.fsync(log.fileno())
+            except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+                pass  # no reading, or the run's logs are already closed
+            time.sleep(0.1)
 
 
 ##
@@ -541,6 +578,15 @@ def main():
     if any(st[n] is None for n in NAMES):
         sys.exit(f"Servos not answering: {[n for n in NAMES if st[n] is None]}")
 
+    gains = {n: read_reg(port, JOINTS[n]["id"], P_GAIN, 1) for n in NAMES}
+    gains = {n: None if g is None else g[0] for n, g in gains.items()}
+    print("servo gains (P):", " ".join(f"{n} {g}" for n, g in gains.items()))
+    if len(set(gains.values())) > 1:
+        message = "The servos have different gains. Set them all: python3 scripts/pi/servo_angles.py gain 16"
+        if not args.dry_run:
+            sys.exit(message)
+        print("WARNING:", message)
+
     def tilt_of(g):
         return math.degrees(math.acos(max(-1.0, min(1.0, -g[2]))))
 
@@ -641,6 +687,9 @@ def main():
     servo_log.writerow(["t_cmd", "t_read", *(f"cmd_{n}" for n in NAMES), *(f"meas_{n}" for n in NAMES), "volts",
                         *(f"{k}_{n}" for n in NAMES for k in ("speed", "current", "torque", "temp")),
                         "imu_t", "gyro_x", "gyro_y", "gyro_z", "accel_x", "accel_y", "accel_z"])
+    if shutil.which("vcgencmd"):
+        power_path = log_path[:-4] + "_power.csv"
+        threading.Thread(target=power_log, args=(power_path, [log_file, servo_file]), daemon=True).start()
     n_rows = 0
     t_start = next_tick = time.monotonic()
     tick = 0
@@ -752,7 +801,7 @@ def main():
                 *([round(imu[-1]["t"], 4), *(round(v, 4) for v in (*imu[-1]["gyro"], *imu[-1]["accel"]))]
                   if imu and "t" in imu[-1] else [""] * 7)])
             n_rows += 1
-            if n_rows % 25 == 0:
+            if n_rows % 10 == 0:
                 log_file.flush()
                 servo_file.flush()
             if tick % 2 == 0:  # dashboard at 25 Hz

@@ -78,6 +78,27 @@ def write_reg(port, servo_id, address, value):
     read_reply(port)
 
 
+def read_reg(port, servo_id, address, size):
+    """The register's bytes, or None if the servo didn't reply."""
+    port.reset_input_buffer()
+    send(port, servo_id, 0x02, [address, size])
+    return read_reply(port)
+
+
+def set_gain(port, servo_id, p_gain):
+    """Store P = p_gain, D = 0 and read it back: a write can get lost on the bus. True once it reads right."""
+    for _ in range(5):
+        write_reg(port, servo_id, LOCK, 0)  # unlock EEPROM
+        write_reg(port, servo_id, P_GAIN, p_gain)
+        write_reg(port, servo_id, D_GAIN, 0)
+        write_reg(port, servo_id, LOCK, 1)  # lock EEPROM again
+        time.sleep(0.05)
+        back = read_reg(port, servo_id, P_GAIN, 2)
+        if back is not None and list(back) == [p_gain, 0]:
+            return True
+    return False
+
+
 def read_position(port, servo_id):
     port.reset_input_buffer()
     send(port, servo_id, 0x02, [PRESENT_POSITION, 2])
@@ -277,12 +298,15 @@ def main():
         # They came set to 16 (LeRobot's value); BAM's STS3215 model was
         # identified at the factory default 32, with D = 0.
         p_gain = int(sys.argv[2])
+        failed = []
         for name, joint in JOINTS.items():
-            write_reg(port, joint["id"], LOCK, 0)  # unlock EEPROM
-            write_reg(port, joint["id"], P_GAIN, p_gain)
-            write_reg(port, joint["id"], D_GAIN, 0)
-            write_reg(port, joint["id"], LOCK, 1)  # lock EEPROM again
-            print(f"{name:12s} P = {p_gain}, D = 0")
+            if set_gain(port, joint["id"], p_gain):
+                print(f"{name:12s} P = {p_gain}, D = 0")
+            else:
+                failed.append(name)
+                print(f"{name:12s} DID NOT TAKE IT")
+        if failed:
+            sys.exit(f"Not set: {failed}. Run the command again.")
         return
 
     torque_off(port)
