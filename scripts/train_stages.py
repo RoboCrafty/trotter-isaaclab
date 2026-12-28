@@ -1,0 +1,210 @@
+"""Train in stages: learn to walk, then add one difficulty at a time.
+
+    python scripts/train_stages.py        # list the stages
+    python scripts/train_stages.py 1      # learn to walk (on the server, inside tmux)
+    python scripts/train_stages.py 2      # stage 2, continuing from stage 1's last model
+
+Stage 1 is the task as it is in env_cfg.py. Every later stage keeps what the earlier ones added, so STAGES is the
+whole record of what changed when. Results go to logs/stages/<stage>/: the training log, the gait table, the
+posture drawing, the shaky-sensor test (after stage 1) and the verdict. Nothing starts the next stage by itself:
+look at gait.png first.
+"""
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+TASK, EXPERIMENT = "Trotter-Velocity-Flat-v0", "trotter_velocity_flat"
+
+
+def both(key: str, amount: float) -> dict:
+    """Uniform noise of this size either way."""
+    return {f"{key}.noise.n_min": -amount, f"{key}.noise.n_max": amount}
+
+
+def variation(mass, com_x, com_y, com_z, link, servo, offset) -> dict:
+    """How much the robots differ: mass factor, balance points [m], servo factor, joint zero error [rad]."""
+    e = "env.events"
+    return {
+        f"{e}.add_base_mass.params.mass_distribution_params": mass,
+        f"{e}.base_com.params.com_range.x": com_x,
+        f"{e}.base_com.params.com_range.y": [-com_y, com_y],
+        f"{e}.base_com.params.com_range.z": [-com_z, com_z],
+        **{f"{e}.link_com.params.com_range.{axis}": [-link, link] for axis in "xyz"},
+        f"{e}.servo_gains.params.stiffness_distribution_params": servo,
+        f"{e}.servo_gains.params.damping_distribution_params": servo,
+        f"{e}.joint_friction.params.friction_distribution_params": servo,
+        f"{e}.joint_friction.params.armature_distribution_params": servo,
+        "env.actions.joint_pos.max_joint_offset": offset,
+    }
+
+
+def noise(gyro, accel, joint_pos, joint_vel, gyro_gain) -> dict:
+    """Sensor noise [rad/s, m/s^2, rad, rad/s] and the range of the gyro's gain."""
+    obs = "env.observations.policy"
+    return {
+        **both(f"{obs}.imu_ang_vel", gyro),
+        **both(f"{obs}.imu_lin_acc", accel),
+        **both(f"{obs}.joint_pos", joint_pos),
+        **both(f"{obs}.joint_vel", joint_vel),
+        f"{obs}.imu_ang_vel.params.gain_range": gyro_gain,
+    }
+
+
+PUSHES = {
+    "env.events.push_robot.interval_range_s": [5.0, 10.0],
+    **{f"env.events.push_robot.params.velocity_range.{a}": [-0.25, 0.25] for a in ("x", "y")},
+    **{f"env.events.push_robot.params.velocity_range.{a}": [-0.4, 0.4] for a in ("roll", "pitch")},
+    "env.events.push_robot.params.velocity_range.yaw": [-0.5, 0.5],
+    **{f"env.events.reset_base.params.pose_range.{a}": [-0.1, 0.1] for a in ("roll", "pitch")},
+}
+
+# name, iterations, what it adds
+STAGES = [
+    ("1_walk", 5000, "Learn to walk: flat ground, identical robots, no delay, hardly any noise, no pushes", {}),
+    (
+        "2_little_variation",
+        1500,
+        "Masses 5%, body balance point 1 cm, servos 10%",
+        variation([0.95, 1.05], [-0.01, 0.01], 0.01, 0.005, 0.0, [0.9, 1.1], 0.0),
+    ),
+    (
+        "3_full_variation",
+        1500,
+        "Masses 20%, weight up to 4.5 cm back, leg parts 1 cm, servos 30%, joint zeros 3 deg",
+        variation([0.8, 1.2], [-0.045, 0.015], 0.015, 0.015, 0.01, [0.7, 1.3], 0.0524),
+    ),
+    ("4_delay", 1500, "Commands 0 to 20 ms late", {"env.actions.joint_pos.max_delay": 1}),
+    ("5_some_noise", 1500, "Noisier sensors: half way", noise(0.25, 1.0, 0.015, 0.25, [0.85, 1.35])),
+    ("6_full_noise", 1500, "Noisier sensors: full", noise(0.5, 2.0, 0.02, 0.5, [0.7, 1.7])),
+    ("7_pushes", 1500, "Stronger pushes, also twisting, and tilted starts", PUSHES),
+]
+
+# stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
+RAMPS = [
+    "feet_slide",
+    "feet_clearance",
+    "step_time",
+    "short_steps",
+    "feet_spacing",
+    "thigh_bend",
+    "knee_bend",
+    "stand_posture",
+    "flat_feet",
+]
+RAMPS = [f"{name}_ramp" for name in RAMPS]
+RAMPS += [f"{axis}_{i}" for axis in ("lin_vel_x", "lin_vel_y", "ang_vel_z") for i in (0, 1)]
+
+
+def last_model(stage: str) -> Path:
+    runs = sorted(Path("logs/rsl_rl", EXPERIMENT).glob(f"*_{stage}"))
+    models = sorted(runs[-1].glob("model_*.pt"), key=lambda p: int(p.stem.split("_")[1])) if runs else []
+    if not models:
+        sys.exit(f"No model of stage {stage} yet: run it first.")
+    return models[-1]
+
+
+def run(command: list[str], log: Path) -> str:
+    """Run a command, showing its output and keeping it in ``log``."""
+    lines = []
+    with (
+        open(log, "w") as file,
+        subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace"
+        ) as process,
+    ):
+        for line in process.stdout:
+            sys.stdout.write(line)
+            file.write(line)
+            lines.append(line)
+    return "".join(lines)
+
+
+def verdict(gait: str) -> str:
+    """Pass criteria: every command at least half followed with feet lifted 4 cm, and still when told to stand."""
+    number = r"([+-]?[\d.]+)"  # asked, got, steps/s, swing, lift
+    rows = re.findall(rf"^(stand|forward|back|left|right|turn left|turn right) +{r' +'.join([number] * 5)}", gait, re.M)
+    if len(rows) != 7:
+        return "NO VERDICT: the gait table is missing"
+    problems = []
+    for name, asked, got, steps, _, lift in rows:
+        if name == "stand":
+            if float(steps) >= 0.5:
+                problems.append(f"keeps stepping when told to stand ({steps} steps/s)")
+            continue
+        if float(got) / float(asked) < 0.5:
+            problems.append(f"{name}: {got} of {asked}")
+        if int(lift) < 40:
+            problems.append(f"{name}: lifts only {lift} mm")
+    return "PASS" if not problems else "FAIL\n" + "\n".join(problems)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("stage", type=int, nargs="?", help="number of the stage to run; none lists them")
+    ap.add_argument("--iterations", type=int, help="instead of the stage's own (for a quick try)")
+    ap.add_argument("--num_envs", type=int, default=4096)
+    a = ap.parse_args()
+    if a.stage is None:
+        for i, (name, iterations, what, _) in enumerate(STAGES, 1):
+            print(f"{i}  {name:20s} {iterations:5d} iterations  {what}")
+        return
+
+    name, iterations, what, _ = STAGES[a.stage - 1]
+    out = Path("logs/stages", name)
+    out.mkdir(parents=True, exist_ok=True)
+    print(f"Stage {a.stage} ({name}): {what}")
+
+    settings = {}
+    for stage in STAGES[: a.stage]:
+        settings.update(stage[3])
+    overrides = [f"{key}={json.dumps(value, separators=(',', ':'))}" for key, value in settings.items()]
+
+    train = [
+        "isaaclab",
+        "train",
+        "--rl_library",
+        "rsl_rl",
+        "--task",
+        TASK,
+        "--num_envs",
+        str(a.num_envs),
+        "--max_iterations",
+        str(a.iterations or iterations),
+        "--run_name",
+        name,
+        "--viz",
+        "viser",
+    ]
+    if a.stage > 1:
+        import torch
+
+        previous = last_model(STAGES[a.stage - 2][0])
+        state = torch.load(previous, map_location="cpu", weights_only=False)
+        # some exploration again: by the end of a stage the policy hardly tries anything new
+        state["actor_state_dict"]["distribution.std_param"].clamp_(min=0.2)
+        torch.save(state, out / "start.pt")
+        print("Continuing from", previous)
+        train += ["--checkpoint", str((out / "start.pt").resolve())]
+        train += [
+            f"env.curriculum.{ramp}.params.modify_params.{key}={value}"
+            for ramp in RAMPS
+            for key, value in (("start_step", 0), ("end_step", 1))
+        ]
+    run(train + overrides, out / "train.log")
+
+    model = last_model(name)
+    check = ["isaaclab", "-p", "scripts/gait_report.py", "--task", TASK, "--checkpoint", str(model.resolve())]
+    gait = run(check + ["--output", str((out / "gait.png").resolve())] + overrides, out / "gait.txt")
+    if a.stage > 1:
+        run(check + ["--shake_test"] + overrides, out / "shake.txt")
+    result = verdict(gait)
+    (out / "verdict.txt").write_text(f"{model}\n{result}\n")
+    print(f"\nStage {a.stage} ({name}) done: {model}\n{result}\nLook at {out / 'gait.png'} before the next stage.")
+
+
+if __name__ == "__main__":
+    main()

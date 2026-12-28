@@ -6,6 +6,18 @@ The registered tasks are:
 - `Trotter-Velocity-Rough-v0`: rough terrain scaled for Trotter (the main task)
 - `Trotter-Velocity-Flat-v0`: flat plane, for debugging
 
+## Training in stages
+
+`scripts/train_stages.py` first learns to walk on an easy robot, then adds one difficulty per stage (robot
+variation, delay, sensor noise, pushes). The list at the top of the script records what each stage changes.
+
+```bash
+python scripts/train_stages.py      # list the stages
+python scripts/train_stages.py 1    # inside tmux; results in logs/stages/1_walk/
+```
+
+Look at `gait.png` and `verdict.txt` there before running the next stage.
+
 ## Training history
 
 One row per training step, so that a good result can be found and repeated. Add a row when a run is worth
