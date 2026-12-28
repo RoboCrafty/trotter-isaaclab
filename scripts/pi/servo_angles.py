@@ -99,6 +99,24 @@ def set_gain(port, servo_id, p_gain):
     return False
 
 
+def set_torque(port, servo_id, max_torque, overload):
+    """Store the torque limit (1000 = 100%) and the load [%] that trips the overload protection, and read them
+    back: a write can get lost on the bus. True once they read right."""
+    limit = [max_torque & 0xFF, max_torque >> 8]
+    for _ in range(5):
+        write_reg(port, servo_id, LOCK, 0)  # unlock EEPROM
+        for address in (MAX_TORQUE, TORQUE_LIMIT):  # 2 bytes
+            send(port, servo_id, 0x03, [address, *limit])
+            read_reply(port)
+        write_reg(port, servo_id, OVERLOAD_TORQUE, overload)
+        write_reg(port, servo_id, LOCK, 1)  # lock EEPROM again
+        time.sleep(0.05)
+        back = [read_reg(port, servo_id, a, n) for a, n in ((MAX_TORQUE, 2), (TORQUE_LIMIT, 2), (OVERLOAD_TORQUE, 1))]
+        if None not in back and [list(b) for b in back] == [limit, limit, [overload]]:
+            return True
+    return False
+
+
 def read_position(port, servo_id):
     port.reset_input_buffer()
     send(port, servo_id, 0x02, [PRESENT_POSITION, 2])
@@ -283,14 +301,15 @@ def main():
         # simulation assumes full torque: allow 100%, protect above 80%.
         # half_torque puts the original settings back.
         max_torque, overload = (1000, 80) if sys.argv[1] == "full_torque" else (500, 25)
+        failed = []
         for name, joint in JOINTS.items():
-            write_reg(port, joint["id"], LOCK, 0)  # unlock EEPROM
-            for address in (MAX_TORQUE, TORQUE_LIMIT):  # 1000 = 100%, 2 bytes
-                send(port, joint["id"], 0x03, [address, max_torque & 0xFF, max_torque >> 8])
-                read_reply(port)
-            write_reg(port, joint["id"], OVERLOAD_TORQUE, overload)
-            write_reg(port, joint["id"], LOCK, 1)  # lock EEPROM again
-            print(f"{name:12s} max torque {max_torque // 10}%, overload protection at {overload}%")
+            if set_torque(port, joint["id"], max_torque, overload):
+                print(f"{name:12s} max torque {max_torque // 10}%, overload protection at {overload}%")
+            else:
+                failed.append(name)
+                print(f"{name:12s} DID NOT TAKE IT")
+        if failed:
+            sys.exit(f"Not set: {failed}. Run the command again.")
         return
 
     if sys.argv[1:2] == ["gain"] and len(sys.argv) == 3:
