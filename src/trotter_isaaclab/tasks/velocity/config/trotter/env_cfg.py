@@ -40,6 +40,7 @@ from .rewards import (
     feet_tilted,
     feet_too_close,
     joint_bent_too_far,
+    progress,
     short_steps,
     stand_posture,
 )
@@ -191,6 +192,9 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         r.track_lin_vel_xy_exp.params["std"] = 0.2
         r.track_ang_vel_z_exp.weight = 0.75
         r.track_ang_vel_z_exp.params["std"] = 0.3
+        # pays for moving the way that was asked; off until a stage raises the weights (see train_stages.py)
+        r.progress_lin = RewTerm(func=progress, weight=0.0, params={"command_name": "base_velocity", "axis": "xy"})
+        r.progress_ang = RewTerm(func=progress, weight=0.0, params={"command_name": "base_velocity", "axis": "yaw"})
         r.flat_orientation_l2.weight = -2.0
         r.dof_torques_l2.weight = -0.005  # torques here are ~0.5 N.m, not ~50
         r.action_rate_l2.weight = -0.02

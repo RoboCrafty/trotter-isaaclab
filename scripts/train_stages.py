@@ -85,8 +85,12 @@ STAGES = [
     (
         "7_single_commands",
         1500,
-        "Half the commands are only forward, only sideways or only turning",
-        {"env.commands.base_velocity.rel_single_envs": 0.5},
+        "Half the commands are only forward, sideways or turning; moving as asked is paid for directly",
+        {
+            "env.commands.base_velocity.rel_single_envs": 0.5,
+            "env.rewards.progress_lin.weight": 1.0,
+            "env.rewards.progress_ang.weight": 1.0,
+        },
     ),
     ("8_full_noise", 1500, "Noisier sensors: full", noise(0.5, 2.0, 0.02, 0.5, [0.7, 1.7])),
     ("9_pushes", 1500, "Stronger pushes, also twisting, and tilted starts", PUSHES),
