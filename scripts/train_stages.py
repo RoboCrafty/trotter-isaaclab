@@ -3,6 +3,7 @@
     python scripts/train_stages.py        # list the stages
     python scripts/train_stages.py 1      # learn to walk (on the server, inside tmux)
     python scripts/train_stages.py 2      # stage 2, continuing from stage 1's last model
+    python scripts/train_stages.py 1 --more    # stage 1 again, continuing from where it stopped
 
 Stage 1 is the task as it is in env_cfg.py. Every later stage keeps what the earlier ones added, so STAGES is the
 whole record of what changed when. Results go to logs/stages/<stage>/: the training log, the gait table, the
@@ -145,6 +146,7 @@ def verdict(gait: str) -> str:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("stage", type=int, nargs="?", help="number of the stage to run; none lists them")
+    ap.add_argument("--more", action="store_true", help="continue this stage from where it stopped")
     ap.add_argument("--iterations", type=int, help="instead of the stage's own (for a quick try)")
     ap.add_argument("--num_envs", type=int, default=4096)
     a = ap.parse_args()
@@ -154,7 +156,12 @@ def main():
         return
 
     name, iterations, what, _ = STAGES[a.stage - 1]
-    out = Path("logs/stages", name)
+    previous = None
+    if a.more:
+        previous = last_model(name)
+    elif a.stage > 1:
+        previous = last_model(STAGES[a.stage - 2][0])
+    out = Path("logs/stages", f"{name}_after_{previous.stem}" if a.more else name)
     out.mkdir(parents=True, exist_ok=True)
     print(f"Stage {a.stage} ({name}): {what}")
 
@@ -179,10 +186,9 @@ def main():
         "--viz",
         "viser",
     ]
-    if a.stage > 1:
+    if previous:
         import torch
 
-        previous = last_model(STAGES[a.stage - 2][0])
         state = torch.load(previous, map_location="cpu", weights_only=False)
         # some exploration again: by the end of a stage the policy hardly tries anything new
         state["actor_state_dict"]["distribution.std_param"].clamp_(min=0.2)
