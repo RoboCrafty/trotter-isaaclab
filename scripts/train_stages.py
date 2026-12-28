@@ -128,6 +128,8 @@ STAGES = [
             "env.rewards.progress_ang.weight": 2.0,
             "env.rewards.stand_tilted.weight": -4.0,
             "env.rewards.feet_clearance.params.target_height": 0.045,
+            # paid as a share of the target height: raised with it, so that a centimetre is worth no less
+            "env.curriculum.feet_clearance_ramp.params.modify_params.final_value": 2.5,
             "env.curriculum.step_time_ramp.params.modify_params.final_value": 0.35,
             "env.rewards.feet_short_steps.params.threshold": 0.35,
         },
