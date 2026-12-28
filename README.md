@@ -18,6 +18,12 @@ python scripts/train_stages.py 1    # inside tmux; results in logs/stages/1_walk
 
 Look at `gait.png` and `verdict.txt` there before running the next stage.
 
+## Sim-to-sim check in MuJoCo
+
+`scripts/play_mujoco.py` runs an exported policy in plain MuJoCo (also on a Mac), with the robot's own input code.
+`--test` measures every command without a viewer; `--noise` and `--delay 1` make it harder. The script's
+docstring has the command and the controls.
+
 ## Training history
 
 One row per training step, so that a good result can be found and repeated. Add a row when a run is worth
