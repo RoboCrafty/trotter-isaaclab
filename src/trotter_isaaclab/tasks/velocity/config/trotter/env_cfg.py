@@ -42,6 +42,7 @@ from .rewards import (
     joint_bent_too_far,
     progress,
     short_steps,
+    stand_level,
     stand_posture,
     stand_tilted,
 )
@@ -287,10 +288,13 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
         r.stand_posture = RewTerm(
             func=stand_posture,
             weight=-0.05,
-            params={"command_name": "base_velocity", "asset_cfg": SceneEntityCfg("robot")},
+            params={"command_name": "base_velocity", "asset_cfg": SceneEntityCfg("robot"), "leg_angle": 0.0},
         )
-        # off until a stage raises the weight (see train_stages.py)
+        # off until a stage raises the weights (see train_stages.py)
         r.stand_tilted = RewTerm(func=stand_tilted, weight=0.0, params={"command_name": "base_velocity"})
+        r.stand_level = RewTerm(
+            func=stand_level, weight=0.0, params={"command_name": "base_velocity", "std": math.sin(math.radians(5.0))}
+        )
         r.feet_tilted = RewTerm(
             func=feet_tilted,
             weight=-0.1,

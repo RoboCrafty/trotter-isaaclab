@@ -120,18 +120,17 @@ STAGES = [
         },
     ),
     (
-        "12_upright_stride",
+        "12_level_stand",
         2000,
-        "Stand upright, lift the feet higher, longer steps; moving at the asked speed pays twice as much",
+        "Stand level: only the rewards for standing still change",
         {
-            "env.rewards.progress_lin.weight": 2.0,
-            "env.rewards.progress_ang.weight": 2.0,
+            "env.commands.base_velocity.rel_standing_envs": 0.2,
             "env.rewards.stand_tilted.weight": -4.0,
-            "env.rewards.feet_clearance.params.target_height": 0.045,
-            # paid as a share of the target height: raised with it, so that a centimetre is worth no less
-            "env.curriculum.feet_clearance_ramp.params.modify_params.final_value": 2.5,
-            "env.curriculum.step_time_ramp.params.modify_params.final_value": 0.35,
-            "env.rewards.feet_short_steps.params.threshold": 0.35,
+            "env.rewards.stand_level.weight": 1.0,
+            # the hint: thigh and knee bent 6 deg keeps the body level with the weight over the middle of the feet.
+            # With all joints at 0 it stands only 0.9 cm from tipping back, and the policy leans forward instead.
+            "env.rewards.stand_posture.params.leg_angle": -0.105,
+            "env.curriculum.stand_posture_ramp.params.modify_params.final_value": -1.0,
         },
     ),
 ]

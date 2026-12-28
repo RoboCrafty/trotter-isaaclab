@@ -86,10 +86,17 @@ def short_steps(
     return torch.sum((air_time - threshold) * first_contact, dim=1) * _moving(env, command_name)
 
 
-def stand_posture(env: ManagerBasedRLEnv, command_name: str, asset_cfg: SceneEntityCfg) -> torch.Tensor:
-    """Penalize leaving the standing pose, only while told to stand still."""
+def stand_posture(
+    env: ManagerBasedRLEnv, command_name: str, asset_cfg: SceneEntityCfg, leg_angle: float = 0.0
+) -> torch.Tensor:
+    """Penalize leaving the standing pose, only while told to stand still.
+
+    ``leg_angle`` [rad] moves the target of the thigh and knee joints away from the default pose.
+    """
     asset = env.scene[asset_cfg.name]
     angle = asset.data.joint_pos.torch - asset.data.default_joint_pos.torch
+    legs = [i for i, name in enumerate(asset.joint_names) if "thigh" in name or "knee" in name]
+    angle[:, legs] -= leg_angle
     return angle[:, asset_cfg.joint_ids].abs().sum(dim=1) * ~_moving(env, command_name)
 
 
@@ -100,6 +107,13 @@ def stand_tilted(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """
     tilt = env.scene["robot"].data.projected_gravity_b.torch[:, :2]
     return tilt.norm(dim=1) * ~_moving(env, command_name)
+
+
+def stand_level(env: ManagerBasedRLEnv, command_name: str, std: float) -> torch.Tensor:
+    """Reward a level body, only while told to stand still: 1 when level, falling off as the sine of the tilt
+    grows past ``std``."""
+    tilt = env.scene["robot"].data.projected_gravity_b.torch[:, :2]
+    return torch.exp(-((tilt.norm(dim=1) / std) ** 2)) * ~_moving(env, command_name)
 
 
 def feet_tilted(
