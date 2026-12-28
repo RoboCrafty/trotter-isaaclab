@@ -18,9 +18,41 @@ class MixedVelocityCommand(UniformVelocityCommand):
 
     With all three drawn independently, "turn on the spot" or "step to the side" almost never come up, and are
     forgotten. These commands are at least ``single_min`` of the largest speed, so that they ask for a real move.
+
+    It also logs ``follow_score``, from 0 to 1: how much of what was asked the robot did, averaged over a whole
+    attempt. Moving exactly as asked is 1; standing still when asked to move is 0, however slow the command; half
+    the speed, or half as much again, is 0.5. The time after a fall counts as 0. (Isaac Lab's ``success_rate``
+    only checks fixed error limits, which standing still often passes.)
     """
 
     cfg: MixedVelocityCommandCfg
+
+    def __init__(self, cfg: MixedVelocityCommandCfg, env):
+        super().__init__(cfg, env)
+        self.metrics["follow_score"] = torch.zeros(self.num_envs, device=self.device)
+        self._score_sum = torch.zeros(self.num_envs, device=self.device)
+        self._smooth_vel = torch.zeros(self.num_envs, 3, device=self.device)
+
+    def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
+        ids = slice(None) if env_ids is None else env_ids
+        self.metrics["follow_score"][ids] = self._score_sum[ids] / self._env.max_episode_length
+        extras = super().reset(env_ids)
+        self._score_sum[ids] = 0.0
+        self._smooth_vel[ids] = 0.0
+        return extras
+
+    def _update_metrics(self):
+        super()._update_metrics()
+        velocity = torch.cat(
+            [self.robot.data.root_lin_vel_b.torch[:, :2], self.robot.data.root_ang_vel_b.torch[:, 2:3]], 1
+        )
+        # averaged over about a second, so that the wobble of each step does not count as a miss
+        self._smooth_vel += (velocity - self._smooth_vel) * (self._env.step_dt / self.cfg.score_smoothing)
+        speed, turn = self.cfg.score_scale
+        miss = self.vel_command_b - self._smooth_vel
+        miss = torch.linalg.norm(miss[:, :2], dim=1) / speed + miss[:, 2].abs() / turn
+        asked = torch.linalg.norm(self.vel_command_b[:, :2], dim=1) / speed + self.vel_command_b[:, 2].abs() / turn
+        self._score_sum += (1.0 - miss / asked.clamp(min=self.cfg.score_floor)).clamp(0.0, 1.0)
 
     def _resample_command(self, env_ids: Sequence[int]):
         super()._resample_command(env_ids)
@@ -44,3 +76,12 @@ class MixedVelocityCommandCfg(UniformVelocityCommandCfg):
 
     single_min: float = 0.4
     """Smallest speed of a single-direction command, as a share of the largest."""
+
+    score_scale: tuple[float, float] = (0.4, 1.0)
+    """Largest speed [m/s] and turn rate [rad/s]: ``follow_score`` weighs misses in each relative to these."""
+
+    score_floor: float = 0.25
+    """Smallest command the miss is compared with (0.25 is 0.1 m/s), so that standing commands can be scored."""
+
+    score_smoothing: float = 1.0
+    """Time over which the velocity is averaged before it is scored [s]."""
