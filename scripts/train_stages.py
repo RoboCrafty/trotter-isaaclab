@@ -122,8 +122,10 @@ STAGES = [
     (
         "12_upright_stride",
         2000,
-        "Stand upright, lift the feet higher, longer steps",
+        "Stand upright, lift the feet higher, longer steps; moving at the asked speed pays twice as much",
         {
+            "env.rewards.progress_lin.weight": 2.0,
+            "env.rewards.progress_ang.weight": 2.0,
             "env.rewards.stand_tilted.weight": -4.0,
             "env.rewards.feet_clearance.params.target_height": 0.045,
             "env.curriculum.step_time_ramp.params.modify_params.final_value": 0.35,
