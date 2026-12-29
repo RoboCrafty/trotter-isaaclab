@@ -42,11 +42,11 @@ LIMIT = np.array([0.4, 0.4, 1.0])  # largest command: forward, left [m/s], turn 
 
 
 class Trotter:
-    def __init__(self, path: str, delay: int = 0, noise: bool = False):
+    def __init__(self, path: str, delay: int = 0, noise: bool = False, stiffness: float = STIFFNESS):
         self.policy = NumpyPolicy(path)
         meta = self.policy.meta
         self.actor_input = ActorInput(meta["layout"])
-        self.scale, self.delay, self.noise = meta["action_scale"], delay, noise
+        self.scale, self.delay, self.noise, self.stiffness = meta["action_scale"], delay, noise, stiffness
         self.rng = np.random.default_rng(0)
 
         spec = mujoco.MjSpec.from_file(os.path.join(REPO, "trotter_description", "scene.xml"))
@@ -113,7 +113,7 @@ class Trotter:
         target = self.targets.pop(0)
         for _ in range(SUBSTEPS):
             qd = data.qvel[self.dof]
-            torque = STIFFNESS * (target - data.qpos[self.qpos]) - DAMPING * qd
+            torque = self.stiffness * (target - data.qpos[self.qpos]) - DAMPING * qd
             # a DC motor: less torque the faster it already turns that way
             upper = np.minimum(self.stall * (1 - qd / self.speed), self.stall)
             lower = np.maximum(self.stall * (-1 - qd / self.speed), -self.stall)
@@ -303,9 +303,12 @@ def main():
     ap.add_argument("--test", action="store_true", help="no viewer: try every command for 20 s and print the result")
     ap.add_argument("--noise", action="store_true", help="add the sensor noise of the last training stages")
     ap.add_argument("--delay", type=int, default=0, help="command delay, in policy steps of 20 ms")
+    ap.add_argument(
+        "--stiffness", type=float, default=STIFFNESS, help="servo stiffness [N.m/rad] the policy was trained with"
+    )
     ap.add_argument("--seconds", type=float, default=0, help="close the viewer after this long")
     a = ap.parse_args()
-    robot = Trotter(a.policy, a.delay, a.noise)
+    robot = Trotter(a.policy, a.delay, a.noise, a.stiffness)
     if a.test:
         measure(robot)
     else:
