@@ -6,6 +6,7 @@
     python scripts/servo_angles.py full_torque   # allow 100% torque (came set to 50%)
     python scripts/servo_angles.py half_torque   # back to the original 50% settings
     python scripts/servo_angles.py gain 32       # position gain P (came set to 16), D = 0
+    python scripts/servo_angles.py gain 16 --hip 24   # 24 for the hips, 16 for the rest (also --thigh, --knee)
     python scripts/servo_angles.py change_id 5 20   # give servo 5 the ID 20 (stored in the servo)
 
 Calibration: put the robot in the reference pose (the one whose joint angles
@@ -22,6 +23,7 @@ Needs pyserial (uv pip install pyserial). Talks the Feetech protocol
 directly: packet = FF FF id length instruction params... checksum.
 """
 
+import argparse
 import glob
 import math
 import os
@@ -312,15 +314,23 @@ def main():
             sys.exit(f"Not set: {failed}. Run the command again.")
         return
 
-    if sys.argv[1:2] == ["gain"] and len(sys.argv) == 3:
+    if sys.argv[1:2] == ["gain"]:
         # Position gain P of the servos' own controller: higher = stiffer.
         # They came set to 16 (LeRobot's value); BAM's STS3215 model was
         # identified at the factory default 32, with D = 0.
-        p_gain = int(sys.argv[2])
+        ap = argparse.ArgumentParser(prog="servo_angles.py gain", allow_abbrev=False)
+        ap.add_argument("all", type=int, nargs="?", help="for every joint not named below")
+        for kind in ("thigh", "hip", "knee"):
+            ap.add_argument(f"--{kind}", type=int, help=f"for both {kind}s")
+        a = ap.parse_args(sys.argv[2:])
+        gains = {name: getattr(a, name.split("_")[0]) for name in JOINTS}
+        gains = {name: a.all if g is None else g for name, g in gains.items()}
+        if any(g is None or not 0 < g <= 254 for g in gains.values()):
+            ap.error("every joint needs a gain from 1 to 254, e.g. `gain 16` or `gain 16 --hip 24`")
         failed = []
         for name, joint in JOINTS.items():
-            if set_gain(port, joint["id"], p_gain):
-                print(f"{name:12s} P = {p_gain}, D = 0")
+            if set_gain(port, joint["id"], gains[name]):
+                print(f"{name:12s} P = {gains[name]}, D = 0")
             else:
                 failed.append(name)
                 print(f"{name:12s} DID NOT TAKE IT")

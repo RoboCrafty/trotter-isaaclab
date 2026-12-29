@@ -581,8 +581,9 @@ def main():
     gains = {n: read_reg(port, JOINTS[n]["id"], P_GAIN, 1) for n in NAMES}
     gains = {n: None if g is None else g[0] for n, g in gains.items()}
     print("servo gains (P):", " ".join(f"{n} {g}" for n, g in gains.items()))
-    if len(set(gains.values())) > 1:
-        message = "The servos have different gains. Set them all: python3 scripts/pi/servo_angles.py gain 16"
+    # thighs, hips and knees may differ from each other (`gain 16 --hip 24`), left and right may not
+    if len({(n.split("_")[0], g) for n, g in gains.items()}) > 3:
+        message = "Left and right servos have different gains. Set them: python3 scripts/pi/servo_angles.py gain 16"
         if not args.dry_run:
             sys.exit(message)
         print("WARNING:", message)

@@ -31,7 +31,7 @@ Best so far: `policies/trotter_stage12_level_model_58150/` (stands level, walks,
 ```bash
 # on the Raspberry Pi
 python3 scripts/pi/servo_angles.py full_torque   # once: lift the servos' factory limits
-python3 scripts/pi/servo_angles.py gain 16       # the gain the simulation matches
+python3 scripts/pi/servo_angles.py gain 16       # the gain the simulation matches (`--hip 24` to try stiffer hips)
 python3 scripts/pi/pi_policy.py policies/trotter_stage12_level_model_58150/model_58150.npz
 ```
 
