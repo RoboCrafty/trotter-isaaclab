@@ -18,6 +18,12 @@ python scripts/train_stages.py 1    # inside tmux; results in logs/stages/1_walk
 
 Look at `gait.png` and `verdict.txt` there before running the next stage.
 
+To run several stages unattended, training each one on until it stops improving:
+
+```bash
+python scripts/train_chain.py 5 12 --run v3
+```
+
 ## Sim-to-sim check in MuJoCo
 
 `scripts/play_mujoco.py` runs an exported policy in plain MuJoCo (also on a Mac), with the robot's own input code.
