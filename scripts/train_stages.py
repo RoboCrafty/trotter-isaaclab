@@ -155,6 +155,8 @@ RUNS = {
     },
     # stiffer servos: about what a servo gain of 50 gives, going by 16 matching 5 N.m/rad (not yet measured)
     "v3": {"1_walk": {f"env.scene.robot.actuators.{a}.stiffness": 15.0 for a in ("hip_thigh", "knee")}},
+    # a test from the robot's policy (--start), one change: on the floor the real hips move half as far as simulated
+    "hips": {"12_level_stand": {"env.events.hip_gains.params.stiffness_distribution_params": [0.5, 1.1]}},
 }
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
