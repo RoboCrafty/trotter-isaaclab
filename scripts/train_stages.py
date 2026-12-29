@@ -143,6 +143,8 @@ STAGES = [
     ),
 ]
 
+TERRAINS = "env.scene.terrain.terrain_generator.sub_terrains"
+
 # Other runs from scratch (--run), whose stages are named <stage>_<run>: what each changes, after what the stage
 # itself sets.
 RUNS = {
@@ -157,6 +159,16 @@ RUNS = {
     "v3": {
         "1_walk": {f"env.scene.robot.actuators.{a}.stiffness": 15.0 for a in ("hip_thigh", "knee")},
         "3_full_variation": {"env.events.hip_gains.params.stiffness_distribution_params": [0.5, 1.1]},
+        "5_rough_ground": {
+            # no stairs, and nothing higher than 1 cm (slopes stay)
+            **{f"{TERRAINS}.{name}.proportion": 0.0 for name in ("pyramid_stairs", "pyramid_stairs_inv")},
+            f"{TERRAINS}.random_rough.noise_range": [0.003, 0.01],
+            f"{TERRAINS}.boxes.grid_height_range": [0.0025, 0.005],  # neighbours differ by up to twice this
+            # practise setting off and stopping: it fell starting to walk after standing
+            "env.commands.base_velocity.resampling_time_range": [5.0, 5.0],
+            "env.commands.base_velocity.rel_standing_envs": 0.2,
+        },
+        "11_posture_steps": {k: v for k, v in PUSHES.items() if "push_robot" in k},  # stage 9's gentle pushes
     },
     # a test from the robot's policy (--start), one change: on the floor the real hips move half as far as simulated
     "hips": {"12_level_stand": {"env.events.hip_gains.params.stiffness_distribution_params": [0.5, 1.1]}},
