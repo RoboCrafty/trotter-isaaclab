@@ -64,6 +64,8 @@ PUSHES = {
     **{f"env.events.reset_base.params.pose_range.{a}": [-0.1, 0.1] for a in ("roll", "pitch")},
 }
 
+LOW_NOISE = noise(0.1, 0.5, 0.01, 0.25, [0.7, 1.7])
+
 # name, iterations, what it adds
 STAGES = [
     ("1_walk", 5000, "Learn to walk: flat ground, identical robots, no delay, hardly any noise, no pushes", {}),
@@ -134,12 +136,21 @@ STAGES = [
         },
     ),
     (
-        "13_soft_landing",
+        "13_low_noise",
         2000,
-        "Put the feet down more gently: pushing on the floor with over 18 N costs",
-        {"env.rewards.feet_impact.weight": -0.1},
+        "Sensor noise close to the real robot's, so that it can notice a slow lean",
+        LOW_NOISE,
     ),
 ]
+
+# What --v2 changes (a second run from scratch, stages named <stage>_v2), after what each stage itself sets: less
+# sensor noise, longer command delay, and hips down to under half strength, all from the real robot's logs.
+V2 = {
+    "3_full_variation": {"env.events.hip_gains.params.stiffness_distribution_params": [0.45, 1.1]},
+    "4_delay": {"env.actions.joint_pos.max_delay": 2},
+    "6_some_noise": noise(0.07, 0.35, 0.01, 0.15, [0.85, 1.35]),
+    "8_full_noise": LOW_NOISE,
+}
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
 RAMPS = [
@@ -207,6 +218,7 @@ def main():
     ap.add_argument("--start", type=Path, help="continue from this model, not the previous stage's last one")
     ap.add_argument("--iterations", type=int, help="instead of the stage's own (for a quick try)")
     ap.add_argument("--num_envs", type=int, default=4096)
+    ap.add_argument("--v2", action="store_true", help="the second run from scratch: see V2")
     a = ap.parse_args()
     if a.stage is None:
         for i, (name, iterations, what, _) in enumerate(STAGES, 1):
@@ -214,11 +226,13 @@ def main():
         return
 
     name, iterations, what, _ = STAGES[a.stage - 1]
+    suffix = "_v2" if a.v2 else ""
+    name += suffix
     previous = a.start
     if a.more:
         previous = last_model(name)
     elif a.stage > 1 and not a.start:
-        previous = last_model(STAGES[a.stage - 2][0])
+        previous = last_model(STAGES[a.stage - 2][0] + suffix)
     out = Path("logs/stages", f"{name}_after_{previous.stem}" if a.more else name)
     out.mkdir(parents=True, exist_ok=True)
     print(f"Stage {a.stage} ({name}): {what}")
@@ -226,6 +240,8 @@ def main():
     settings = {}
     for stage in STAGES[: a.stage]:
         settings.update(stage[3])
+        if a.v2:
+            settings.update(V2.get(stage[0], {}))
     overrides = [f"{key}={json.dumps(value, separators=(',', ':'))}" for key, value in settings.items()]
 
     train = [
@@ -241,9 +257,9 @@ def main():
         str(a.iterations or iterations),
         "--run_name",
         name,
-        "--viz",
-        "viser",
     ]
+    if not a.v2:  # the second run may train next to the first, which has the viewer's port
+        train += ["--viz", "viser"]
     if previous:
         import torch
 
