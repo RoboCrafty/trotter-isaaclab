@@ -24,6 +24,39 @@ Look at `gait.png` and `verdict.txt` there before running the next stage.
 `--test` measures every command without a viewer; `--noise` and `--delay 1` make it harder. The script's
 docstring has the command and the controls.
 
+## On the real robot
+
+Best so far: `policies/trotter_stage12_level_model_58150/` (stands level, walks, still not very stable).
+
+```bash
+# on the Raspberry Pi
+python3 scripts/pi/servo_angles.py full_torque   # once: lift the servos' factory limits
+python3 scripts/pi/servo_angles.py gain 16       # the gain the simulation matches
+python3 scripts/pi/pi_policy.py policies/trotter_stage12_level_model_58150/model_58150.npz
+```
+
+### What stopped it working, and what fixed it
+
+| Problem | Fix |
+|---|---|
+| Servos much stiffer than simulated (gain 32 to 50): violent shaking | Gain 16 on all six. It made the largest difference |
+| Some servos silently kept their old gain | `gain` reads each write back; `pi_policy.py` refuses mismatched gains |
+| Right hip still had the factory limit (gave up above 25% load) | `full_torque`, which now reads each write back |
+| IMU calibration bug in the Pi script | Fixed, calibration redone |
+| Command delay counted in the wrong unit, 4 times what was reported | Fixed |
+| The servos' own speed reading lags | Speed is computed from positions, in training and on the Pi |
+| IMU readings arrive late | Stage 10 trains with IMU readings up to 30 ms old |
+| Leaned forward when standing: with straight legs the weight is near the heels | Stage 12 rewards a level body, with a slightly bent pose as the hint |
+| Feet slipped on tiles | Hot glue on the soles, as flat as possible |
+| Standing still paid more than walking | Stage 7 pays for moving as asked |
+
+### Still open
+
+* The real hips move about half as far as the simulated ones. Knees and thighs match; thighs are about 20 ms later.
+* The robot's weight and balance point have never been measured (the simulation assumes 1.2 kg).
+* The policy reacts to a slow lean only after about 5 degrees. Less sensor noise did not change that.
+* A low battery weakens the servos; charge it before judging a policy.
+
 ## Training history
 
 One row per training step, so that a good result can be found and repeated. Add a row when a run is worth
