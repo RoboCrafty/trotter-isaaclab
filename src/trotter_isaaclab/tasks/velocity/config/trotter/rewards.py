@@ -171,13 +171,14 @@ def feet_swing_clearance(
     sensor_cfg: SceneEntityCfg,
     asset_cfg: SceneEntityCfg,
     target_height: float,
+    fall_off: bool = False,
 ) -> torch.Tensor:
     """Reward lifting the swing foot, up to ``target_height`` [m], while the other foot is on the ground.
 
     A foot's height is that of its lowest sole point. The swing foot is measured relative to the stance foot,
     not the world, because the policy is blind and the terrain is not flat. The reward is 0 to 1:
     ``clamp(swing_z - stance_z, 0, target_height) / target_height``, and only while exactly one foot touches
-    the ground and it is told to move or turn.
+    the ground and it is told to move or turn. With ``fall_off`` it drops again above the target, to 0 at twice it.
     """
     contact_sensor = env.scene.sensors[sensor_cfg.name]
     in_contact = contact_sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0  # (N, 2)
@@ -186,7 +187,10 @@ def feet_swing_clearance(
     # height of the foot that is off the ground minus the height of the one that is on it
     swing_z = torch.where(in_contact, torch.full_like(foot_z, -1.0e3), foot_z).max(dim=1)[0]
     stance_z = torch.where(in_contact, foot_z, torch.full_like(foot_z, -1.0e3)).max(dim=1)[0]
-    clearance = (swing_z - stance_z).clamp(min=0.0, max=target_height) / target_height
+    lift = (swing_z - stance_z) / target_height
+    if fall_off:
+        lift = torch.where(lift > 1.0, 2.0 - lift, lift)
+    clearance = lift.clamp(min=0.0, max=1.0)
 
     single_stance = in_contact.sum(dim=1) == 1
     return clearance * single_stance * _moving(env, command_name)

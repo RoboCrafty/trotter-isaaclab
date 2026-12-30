@@ -141,6 +141,20 @@ STAGES = [
         "A tilt reading in place of the raw accelerometer, which footsteps shake by 20 deg and more",
         {"env.observations.policy.imu_lin_acc.params.tilt": True, **both("env.observations.policy.imu_lin_acc", 0.3)},
     ),
+    (
+        "14_short_steps",
+        5000,
+        "Against falling sideways: no higher than 3 cm, shorter and quicker steps, harder pushes",
+        {
+            "env.rewards.feet_clearance.params.fall_off": True,
+            "env.rewards.feet_air_time.weight": 1.0,
+            "env.curriculum.step_time_ramp.params.modify_params.final_value": 0.2,
+            "env.rewards.feet_short_steps.params.threshold": 0.2,
+            "env.events.push_robot.interval_range_s": [4.0, 8.0],
+            **{f"env.events.push_robot.params.velocity_range.{a}": [-0.35, 0.35] for a in ("x", "y")},
+            "env.events.push_robot.params.velocity_range.roll": [-0.6, 0.6],
+        },
+    ),
 ]
 
 TERRAINS = "env.scene.terrain.terrain_generator.sub_terrains"

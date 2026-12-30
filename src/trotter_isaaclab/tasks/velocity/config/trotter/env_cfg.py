@@ -245,6 +245,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "sensor_cfg": SceneEntityCfg("contact_forces", body_names=FOOT_BODIES),
                 "asset_cfg": SceneEntityCfg("robot", body_names=FOOT_BODIES),
                 "target_height": FOOT_CLEARANCE,
+                "fall_off": False,
             },
         )
         r.joint_deviation_hip_roll = RewTerm(
