@@ -12,6 +12,7 @@ import math
 import numpy as np
 
 from isaaclab.managers import CurriculumTermCfg as CurrTerm
+from isaaclab.managers import EventTermCfg as EventTerm
 from isaaclab.managers import ObservationTermCfg as ObsTerm
 from isaaclab.managers import RewardTermCfg as RewTerm
 from isaaclab.managers import SceneEntityCfg
@@ -21,8 +22,8 @@ from isaaclab_tasks.core.velocity import mdp
 
 from .env_cfg import STEPS_PER_ITERATION, TrotterRoughEnvCfg
 from .observations import gait_clock
-from .reference import TABLE
-from .rewards import imitation_contacts, imitation_joints, track_cycle_velocity
+from .reference import TABLE, reset_joints_to_reference
+from .rewards import imitation_contacts, imitation_error, imitation_joints, track_cycle_velocity
 
 COMMANDS = {"lin_vel_x": 0.2, "lin_vel_y": 0.12, "ang_vel_z": 0.8}
 """Largest commanded speed either way [m/s, m/s, rad/s]: what the reference covers."""
@@ -100,6 +101,12 @@ class TrotterReferenceEnvCfg(TrotterRoughEnvCfg):
         r = self.rewards
         command = {"command_name": "base_velocity"}
         r.imitation_joints = RewTerm(func=imitation_joints, weight=2.0, params={**command, "std": 0.12})
+        # two ways to make it copy harder, off until the weights or blend are raised
+        r.imitation_error = RewTerm(func=imitation_error, weight=0.0, params=command)
+        r.alive = RewTerm(func=mdp.is_alive, weight=0.0)  # so that penalties can't make falling pay
+        self.events.reset_robot_joints = EventTerm(
+            func=reset_joints_to_reference, mode="reset", params={"position_range": (-0.1, 0.1), "blend": 0.0}
+        )
         feet = SceneEntityCfg("contact_forces", body_names=["lower_leg_link", "lower_leg_link_2"], preserve_order=True)
         r.imitation_contacts = RewTerm(func=imitation_contacts, weight=1.0, params={**command, "sensor_cfg": feet})
         r.track_lin_vel_xy_exp = RewTerm(

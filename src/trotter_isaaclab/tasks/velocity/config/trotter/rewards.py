@@ -135,6 +135,21 @@ class imitation_joints(ManagerTermBase):
         return reward * _moving(env, command_name)
 
 
+class imitation_error(ManagerTermBase):
+    """Mean distance [rad] of the joints from the reference walk's, while told to move.
+
+    As a penalty, it pulls the same from far away as from close by; ``imitation_joints`` barely pulls from far.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._reference = ReferenceWalk(env.scene["robot"].joint_names, env.device)
+
+    def __call__(self, env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+        target = _reference_now(env, self._reference, command_name)[0]
+        return (env.scene["robot"].data.joint_pos.torch - target).abs().mean(dim=1) * _moving(env, command_name)
+
+
 class imitation_contacts(ManagerTermBase):
     """1 when exactly the feet that are down in the reference walk are down, while told to move.
 

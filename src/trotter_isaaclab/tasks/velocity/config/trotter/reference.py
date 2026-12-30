@@ -5,11 +5,43 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
 
+from isaaclab.managers import ManagerTermBase
+
+if TYPE_CHECKING:
+    from isaaclab.envs import ManagerBasedEnv
+    from isaaclab.managers import EventTermCfg
+
 TABLE = Path(__file__).with_name("reference_walk.npz")
+
+
+class reset_joints_to_reference(ManagerTermBase):
+    """At each reset, put the joints in the pose the reference walk starts from, plus some randomness.
+
+    ``blend`` goes from the straight-legged default pose (0) to the reference's (1).
+    """
+
+    def __init__(self, cfg: EventTermCfg, env: ManagerBasedEnv):
+        super().__init__(cfg, env)
+        reference = ReferenceWalk(env.scene["robot"].joint_names, env.device)
+        zeros = torch.zeros(1, 3, device=env.device)
+        self._pose = reference(zeros, zeros[:, 0])[0][0]
+
+    def __call__(
+        self, env: ManagerBasedEnv, env_ids: torch.Tensor, position_range: tuple[float, float], blend: float
+    ) -> None:
+        asset = env.scene["robot"]
+        default = asset.data.default_joint_pos.torch[env_ids]
+        position = default + blend * (self._pose - default)
+        position += torch.empty_like(position).uniform_(*position_range)
+        limits = asset.data.soft_joint_pos_limits.torch[env_ids]
+        position = position.clamp(limits[..., 0], limits[..., 1])
+        asset.write_joint_position_to_sim_index(position=position, env_ids=env_ids)
+        asset.write_joint_velocity_to_sim_index(velocity=torch.zeros_like(position), env_ids=env_ids)
 
 
 class ReferenceWalk:
