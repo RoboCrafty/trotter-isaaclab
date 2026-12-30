@@ -26,11 +26,12 @@ python scripts/train_chain.py 5 12 --run v3
 
 ## Walking like a reference
 
-`Trotter-Reference-v0` is one run from scratch, no stages: the policy is rewarded for copying a walk planned by
-[Placo](https://github.com/Rhoban/placo), and gets a gait clock as an extra input.
+`Trotter-Reference-v0` rewards the policy for copying a walk planned by
+[Placo](https://github.com/Rhoban/placo), and gives it a gait clock as an extra input. It trains from scratch, first
+on an easy robot and then with the real robot's imperfections.
 
 ```bash
-isaaclab train --rl_library rsl_rl --task Trotter-Reference-v0 --num_envs 4096
+python scripts/train_reference.py    # inside tmux; results in logs/stages/ref_*/
 ```
 
 `scripts/reference_walk.py` shows that walk in the browser with sliders for its settings, and `--save` writes the

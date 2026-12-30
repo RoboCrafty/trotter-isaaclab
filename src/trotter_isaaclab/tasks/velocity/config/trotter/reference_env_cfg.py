@@ -2,8 +2,8 @@
 
 """Walk like the reference: the velocity task, rewarded for copying the walk in reference_walk.npz.
 
-One run from scratch, no stages. The policy also gets the gait clock. The robot's imperfections (see __post_init__)
-are all on from the start; only the penalty for jerky commands comes in once it walks.
+The policy also gets the gait clock. scripts/train_reference.py trains it from scratch: first without the robot's
+imperfections (see __post_init__), which are all on here, then with them.
 """
 
 import copy
@@ -101,11 +101,12 @@ class TrotterReferenceEnvCfg(TrotterRoughEnvCfg):
         r = self.rewards
         command = {"command_name": "base_velocity"}
         r.imitation_joints = RewTerm(func=imitation_joints, weight=2.0, params={**command, "std": 0.12})
-        # two ways to make it copy harder, off until the weights or blend are raised
-        r.imitation_error = RewTerm(func=imitation_error, weight=0.0, params=command)
-        r.alive = RewTerm(func=mdp.is_alive, weight=0.0)  # so that penalties can't make falling pay
+        # copying: the bell curve alone barely pulls from far off, and the policy walks with straight legs. So also a
+        # penalty that grows with the error, a reward for staying up (or falling would pay), and starting bent.
+        r.imitation_error = RewTerm(func=imitation_error, weight=-4.0, params=command)
+        r.alive = RewTerm(func=mdp.is_alive, weight=1.0)
         self.events.reset_robot_joints = EventTerm(
-            func=reset_joints_to_reference, mode="reset", params={"position_range": (-0.1, 0.1), "blend": 0.0}
+            func=reset_joints_to_reference, mode="reset", params={"position_range": (-0.1, 0.1), "blend": 1.0}
         )
         feet = SceneEntityCfg("contact_forces", body_names=["lower_leg_link", "lower_leg_link_2"], preserve_order=True)
         r.imitation_contacts = RewTerm(func=imitation_contacts, weight=1.0, params={**command, "sensor_cfg": feet})
