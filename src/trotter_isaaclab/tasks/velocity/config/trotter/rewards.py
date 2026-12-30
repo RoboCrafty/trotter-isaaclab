@@ -12,13 +12,16 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from isaaclab.managers import SceneEntityCfg
+from isaaclab.managers import ManagerTermBase, SceneEntityCfg
 from isaaclab.utils.math import quat_apply, quat_apply_inverse, yaw_quat
 
 from trotter_isaaclab.assets.trotter import FOOT_SOLE_POINTS
 
+from .reference import ReferenceWalk
+
 if TYPE_CHECKING:
     from isaaclab.envs import ManagerBasedRLEnv
+    from isaaclab.managers import RewardTermCfg
 
 
 def _names(all_names: list[str], ids) -> list[str]:
@@ -64,12 +67,89 @@ def progress(env: ManagerBasedRLEnv, command_name: str, axis: str) -> torch.Tens
     size = torch.linalg.norm(want, dim=1)
     share = (want * got).sum(1) / size.square().clamp(min=1.0e-6)
     share = torch.where(share > 1.0, 2.0 - share, share)  # faster than asked is a miss too
-    return share.clamp(-1.0, 1.0) * (size > 0.1)
+    return share.clamp(-1.0, 1.0) * (size > env.command_manager.get_term(command_name).cfg.moving_threshold)
 
 
 def _moving(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """True where the robot is told to move or to turn."""
-    return torch.linalg.norm(env.command_manager.get_command(command_name), dim=1) > 0.1
+    return env.command_manager.get_term(command_name).moving
+
+
+class track_cycle_velocity(ManagerTermBase):
+    """``mdp.track_lin_vel_xy_exp`` (``axis`` "xy") or ``mdp.track_ang_vel_z_exp`` ("yaw"), on the velocity
+    averaged over the last gait cycle.
+
+    Walking without ankles, the body rocks sideways by several cm every cycle. Scoring each instant would punish
+    the walk itself; over a whole cycle the rocking cancels out.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        frames = round(env.command_manager.get_term(cfg.params["command_name"]).cfg.gait_cycle / env.step_dt)
+        size = 2 if cfg.params["axis"] == "xy" else 1
+        self._samples = torch.zeros(env.num_envs, frames, size, device=env.device)
+        self._count = torch.zeros(env.num_envs, device=env.device)
+        self._next = 0
+
+    def reset(self, env_ids=None):
+        ids = slice(None) if env_ids is None else env_ids
+        self._samples[ids] = 0.0
+        self._count[ids] = 0.0
+
+    def __call__(self, env: ManagerBasedRLEnv, command_name: str, axis: str, std: float) -> torch.Tensor:
+        data = env.scene["robot"].data
+        command = env.command_manager.get_command(command_name)
+        if axis == "xy":
+            want, got = command[:, :2], data.root_lin_vel_b.torch[:, :2]
+        else:
+            want, got = command[:, 2:3], data.root_ang_vel_b.torch[:, 2:3]
+        self._samples[:, self._next] = got
+        self._next = (self._next + 1) % self._samples.shape[1]
+        self._count = (self._count + 1).clamp(max=self._samples.shape[1])
+        average = self._samples.sum(dim=1) / self._count[:, None]
+        return torch.exp(-(want - average).square().sum(dim=1) / std**2)
+
+
+def _reference_now(env: ManagerBasedRLEnv, reference: ReferenceWalk, command_name: str):
+    """The reference's joint angles and feet for the pose the robot should be in after this step."""
+    term = env.command_manager.get_term(command_name)
+    # the clock is moved on after the rewards, so this step's target is one step ahead of it
+    return reference(term.command, (term.phase + env.step_dt / reference.cycle) % 1.0)
+
+
+class imitation_joints(ManagerTermBase):
+    """Reward joint angles like the reference walk's, while told to move: 0 to 1.
+
+    Half from a narrow bell curve of ``std`` [rad] (root mean square over the joints), which only a walk that
+    really follows gets, and half from one three times as wide, which already pulls from the straight-legged pose.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._reference = ReferenceWalk(env.scene["robot"].joint_names, env.device)
+
+    def __call__(self, env: ManagerBasedRLEnv, command_name: str, std: float) -> torch.Tensor:
+        target = _reference_now(env, self._reference, command_name)[0]
+        error = (env.scene["robot"].data.joint_pos.torch - target).square().mean(dim=1)
+        reward = 0.5 * torch.exp(-error / std**2) + 0.5 * torch.exp(-error / (3 * std) ** 2)
+        return reward * _moving(env, command_name)
+
+
+class imitation_contacts(ManagerTermBase):
+    """1 when exactly the feet that are down in the reference walk are down, while told to move.
+
+    ``sensor_cfg`` must select the left foot, then the right one.
+    """
+
+    def __init__(self, cfg: RewardTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._reference = ReferenceWalk(env.scene["robot"].joint_names, env.device)
+
+    def __call__(self, env: ManagerBasedRLEnv, command_name: str, sensor_cfg: SceneEntityCfg) -> torch.Tensor:
+        sensor = env.scene.sensors[sensor_cfg.name]
+        down = sensor.data.current_contact_time.torch[:, sensor_cfg.body_ids] > 0.0
+        target = _reference_now(env, self._reference, command_name)[1]
+        return (down == target).all(dim=1) * _moving(env, command_name)
 
 
 def short_steps(

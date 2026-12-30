@@ -48,3 +48,9 @@ class TrotterPPORunnerCfg(RslRlOnPolicyRunnerCfg):
 @configclass
 class TrotterRoughPPORunnerCfg(TrotterPPORunnerCfg):
     experiment_name = "trotter_velocity_rough"
+
+
+@configclass
+class TrotterReferencePPORunnerCfg(TrotterPPORunnerCfg):
+    experiment_name = "trotter_reference"
+    max_iterations = 5000

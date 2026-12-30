@@ -5,6 +5,7 @@
     $R                                    # then open http://localhost:8090: sliders for the command and the gait
     $R --test                             # no page: check every command
     $R --lift 0.04 --step-time 0.28       # start from other settings
+    $R --save                             # write the table of walks that training copies
 
 The robot does not have to balance here: the walk is what the policy will be rewarded for copying.
 At zero command it marches on the spot; in training, zero command will mean stand still.
@@ -28,6 +29,7 @@ DT, REFINE = 0.02, 5  # one frame per policy step, solved in smaller steps
 # knees stay bent forwards (at 0 they are already bent 20 degrees); the servos bound the rest [rad]
 LIMITS = {"knee": (-0.2, 1.4), "thigh": (-1.2, 1.2), "hip": (-0.8, 0.8)}
 LEGS = [f"joint_{joint}_{side}" for side in ("left", "right") for joint in ("thigh", "hip", "knee")]
+TABLE = "src/trotter_isaaclab/tasks/velocity/config/trotter/reference_walk.npz"
 GAIT = {  # the web page's sliders: label, lowest, highest, step
     "step_time": ("Step time: foot in the air [s]", 0.15, 0.4, 0.01),
     "double_support": ("Time on both feet [share of step]", 0.05, 0.6, 0.05),
@@ -234,6 +236,53 @@ def check(walk: Walk, model: mujoco.MjModel):
         )
 
 
+def save(walk: Walk, path: str):
+    """One gait cycle of joint angles and foot contacts for every command on a grid: what training copies."""
+    a = walk.a
+    cycle = 2 * walk.step_time
+    frames = round(cycle / DT)
+    assert abs(frames * DT - cycle) < 1e-9, "a cycle must be a whole number of policy steps"
+    speeds = [
+        np.array(v) for v in ((-0.2, -0.1, 0, 0.1, 0.2), (-0.12, -0.06, 0, 0.06, 0.12), (-0.8, -0.4, 0, 0.4, 0.8))
+    ]
+    joints = np.zeros((*(len(v) for v in speeds), frames, len(LEGS)), dtype=np.float32)
+    contacts = np.zeros((*joints.shape[:3], frames, 2), dtype=np.float32)
+    seam = 0.0
+    # a cycle starts where both feet land, long after setting off; all walks share the timing
+    start = a.step_time * a.double_support * 1.5 + a.step_time + 8 * cycle
+    for index in np.ndindex(*joints.shape[:3]):
+        walk.reset()
+        walk.set_command(np.array([speeds[axis][i] for axis, i in enumerate(index)]))
+        while walk.t < start - 1e-9:
+            walk.tick()
+        for frame in range(frames + 1):
+            q = np.array([walk.robot.get_joint(name) for name in LEGS])
+            if frame == frames:
+                seam = max(seam, np.abs(q - joints[index][0]).max())
+                break
+            joints[index][frame] = q
+            both = walk.trajectory.support_is_both(walk.t)
+            side = None if both else str(walk.trajectory.support_side(walk.t))
+            contacts[index][frame] = (both or side == "left", both or side == "right")
+            walk.tick()
+    np.savez_compressed(
+        path,
+        joints=joints,
+        contacts=contacts,
+        names=np.array(LEGS),
+        forward=speeds[0],
+        left=speeds[1],
+        turn=speeds[2],
+        cycle=cycle,
+        settings=np.array([f"{name}={getattr(a, name)}" for name in GAIT]),
+    )
+    same = np.abs(contacts - contacts[2, 2, 2]).max() == 0
+    print(f"saved {path}: {joints.shape[:3]} commands, {frames} frames of {cycle:g} s")
+    print(f"same foot timing for all commands: {same}; largest jump from a cycle's end to its start: "
+          f"{math.degrees(seam):.1f} deg")  # fmt: skip
+    print("feet on the ground (left, right), standing on the spot:", contacts[2, 2, 2].astype(int).T.tolist())
+
+
 def knee_load(walk: Walk, model: mujoco.MjModel, data: mujoco.MjData) -> float:
     """Torque [N*m] on the knee of a leg standing alone: the robot's weight straight up through its sole."""
     feet = {"left": walk.robot.get_T_world_left()[:3, 3], "right": walk.robot.get_T_world_right()[:3, 3]}
@@ -382,9 +431,13 @@ def main():
     ap.add_argument("--test", action="store_true", help="no viewer: walk every command and print what happened")
     ap.add_argument("--speed", type=float, default=1.0, help="playback speed; 0.25 is slow motion")
     ap.add_argument("--port", type=int, default=8090, help="port of the web page")
+    ap.add_argument("--save", action="store_true", help=f"write the walks that training copies to {TABLE}")
     a = ap.parse_args()
     model = mujoco.MjModel.from_xml_path(os.path.join(REPO, "trotter_description", "scene.xml"))
     walk = Walk(model, a)
+    if a.save:
+        save(walk, os.path.join(REPO, TABLE))
+        return
     if a.test:
         check(walk, model)
         return

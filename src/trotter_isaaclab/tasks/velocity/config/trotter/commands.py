@@ -32,6 +32,13 @@ class MixedVelocityCommand(UniformVelocityCommand):
         self.metrics["follow_score"] = torch.zeros(self.num_envs, device=self.device)
         self._score_sum = torch.zeros(self.num_envs, device=self.device)
         self._smooth_vel = torch.zeros(self.num_envs, 3, device=self.device)
+        self.phase = torch.zeros(self.num_envs, device=self.device)
+        """Where in the gait cycle each robot is, 0 to 1; stays 0 while told to stand (see ``gait_cycle``)."""
+
+    @property
+    def moving(self) -> torch.Tensor:
+        """True where the robot is told to move or to turn."""
+        return torch.linalg.norm(self.vel_command_b, dim=1) > self.cfg.moving_threshold
 
     def reset(self, env_ids: Sequence[int] | None = None) -> dict[str, float]:
         ids = slice(None) if env_ids is None else env_ids
@@ -39,7 +46,13 @@ class MixedVelocityCommand(UniformVelocityCommand):
         extras = super().reset(env_ids)
         self._score_sum[ids] = 0.0
         self._smooth_vel[ids] = 0.0
+        self.phase[ids] = 0.0
         return extras
+
+    def _update_command(self):
+        super()._update_command()
+        if self.cfg.gait_cycle:
+            self.phase = torch.where(self.moving, (self.phase + self._env.step_dt / self.cfg.gait_cycle) % 1.0, 0.0)
 
     def _update_metrics(self):
         super()._update_metrics()
@@ -73,6 +86,12 @@ class MixedVelocityCommandCfg(UniformVelocityCommandCfg):
 
     rel_single_envs: float = 0.0
     """Share of the commands with only one direction; the rest mix all three."""
+
+    gait_cycle: float = 0.0
+    """Length of one gait cycle [s] for ``phase``; 0 for a task without a gait clock."""
+
+    moving_threshold: float = 0.1
+    """Commands no larger than this (length of forward, left, turn) mean stand still."""
 
     single_min: float = 0.4
     """Smallest speed of a single-direction command, as a share of the largest."""

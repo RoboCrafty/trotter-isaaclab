@@ -100,6 +100,16 @@ class imu_lin_acc_delayed(_DelayedReading):
         return self._delay(env, value, max_delay)
 
 
+def gait_clock(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """Where in the gait cycle the robot is, as (sine, cosine); (0, 0) while told to stand still.
+
+    The Pi makes the same from the command (GaitClock in scripts/pi/pi_policy.py).
+    """
+    term = env.command_manager.get_term(command_name)
+    angle = 2 * torch.pi * term.phase
+    return torch.stack([torch.sin(angle), torch.cos(angle)], dim=1) * term.moving[:, None]
+
+
 class joint_pos_offset(_DelayedReading):
     """Joint positions as the servos report them: late, and off by each joint's zero error (see the action term)."""
 

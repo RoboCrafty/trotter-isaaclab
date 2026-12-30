@@ -16,7 +16,8 @@ class DelayedJointPositionAction(JointPositionAction):
     """Sends each target to the servos a random number of policy steps late, fixed for an episode.
 
     Also models each servo's zero error: the joint goes ``joint_offset`` past its target, and reports the angle
-    without it (``observations.joint_pos_offset``).
+    without it (``observations.joint_pos_offset``). And the play in its gears: the target the joint follows only
+    moves once the one sent is more than half the play away from it, so small back-and-forth commands do nothing.
     """
 
     cfg: DelayedJointPositionActionCfg
@@ -27,6 +28,8 @@ class DelayedJointPositionAction(JointPositionAction):
         self.joint_offset = torch.zeros(self.num_envs, self.action_dim, device=self.device)
         # joint positions before this step's physics, to measure the speed the way the Raspberry Pi does
         self.previous_joint_pos = self._asset.data.joint_pos.torch.clone()
+        self._half_play = torch.zeros(self.num_envs, self.action_dim, device=self.device)
+        self._followed = torch.zeros(self.num_envs, self.action_dim, device=self.device)
 
     def reset(self, env_ids=None):
         super().reset(env_ids)
@@ -37,6 +40,8 @@ class DelayedJointPositionAction(JointPositionAction):
         self._delay.reset(ids)
         self.joint_offset[ids] = self.cfg.max_joint_offset * (2 * torch.rand_like(self.joint_offset[ids]) - 1)
         self.previous_joint_pos[ids] = self._asset.data.joint_pos.torch[ids]
+        self._half_play[ids] = 0.5 * self.cfg.max_joint_play * torch.rand_like(self._half_play[ids])
+        self._followed[ids] = self._asset.data.default_joint_pos.torch[ids]
 
     def set_delay(self, steps: torch.Tensor, env_ids: torch.Tensor):
         """Give these robots a fixed delay [policy steps] until their next reset."""
@@ -46,7 +51,9 @@ class DelayedJointPositionAction(JointPositionAction):
         # Delayed here, once per policy step: with Newton, apply_actions is not called every physics step.
         self.previous_joint_pos[:] = self._asset.data.joint_pos.torch
         super().process_actions(actions)
-        self._processed_actions[:] = self._delay.compute(self._processed_actions) + self.joint_offset
+        sent = self._delay.compute(self._processed_actions)
+        self._followed[:] = torch.clamp(self._followed, sent - self._half_play, sent + self._half_play)
+        self._processed_actions[:] = self._followed + self.joint_offset
 
 
 @configclass
@@ -61,3 +68,6 @@ class DelayedJointPositionActionCfg(JointPositionActionCfg):
 
     max_joint_offset: float = 0.0
     """Largest zero error of a joint [rad], either way; drawn for each joint at each reset."""
+
+    max_joint_play: float = 0.0
+    """Largest play in a joint's gears [rad], end to end; drawn for each joint at each reset."""
