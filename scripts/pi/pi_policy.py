@@ -31,7 +31,6 @@ import argparse
 import collections
 import csv
 import http.server
-import itertools
 import json
 import math
 import os
@@ -229,16 +228,15 @@ def power_log(path, logs):
     Pi dies, the files still end where it happened."""
     with open(path, "w") as file:
         file.write("time,pi_5v\n")
-        for count in itertools.count():
+        while True:
             try:
                 reply = subprocess.run(["vcgencmd", "pmic_read_adc", "EXT5V_V"], capture_output=True, text=True,
                                        timeout=1, check=True).stdout
                 file.write(f"{time.strftime('%H:%M:%S')}.{int(time.time() * 10) % 10},{reply.split('=')[1][:-2]}\n")
                 file.flush()
                 os.fsync(file.fileno())
-                if count % 3 == 0:
-                    for log in logs:
-                        os.fsync(log.fileno())
+                for log in logs:
+                    os.fsync(log.fileno())
             except (OSError, ValueError, IndexError, subprocess.SubprocessError):
                 pass  # no reading, or the run's logs are already closed
             time.sleep(0.1)
@@ -802,9 +800,8 @@ def main():
                 *([round(imu[-1]["t"], 4), *(round(v, 4) for v in (*imu[-1]["gyro"], *imu[-1]["accel"]))]
                   if imu and "t" in imu[-1] else [""] * 7)])
             n_rows += 1
-            if n_rows % 10 == 0:
-                log_file.flush()
-                servo_file.flush()
+            log_file.flush()  # every row, so that power_log can put it on the card before a power cut
+            servo_file.flush()
             if tick % 2 == 0:  # dashboard at 25 Hz
                 publish(st, w, g, target, command, loop_ms, sum(missed.values()))
             if args.dry_run or tick % 25 == 0:
