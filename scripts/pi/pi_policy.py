@@ -147,10 +147,21 @@ def load_imu_rotation():
 
 class GravityFilter:
     """Gravity direction in the base frame: integrate the gyro, pull slowly
-    toward the (normalised) accelerometer. Fed every IMU sample."""
+    toward the (normalised) accelerometer. Fed every IMU sample.
+
+    It leans on the gyro: footsteps throw the accelerometer off by 20 deg and more, and following it (four times
+    as much as now) tipped the tilt policy over while walking."""
 
     def __init__(self, bias, rot):
         self.bias, self.rot, self.g, self.last_seq, self.last_t = bias, rot, None, -1, None
+
+    def restart(self, samples):
+        """Take "down" afresh from the accelerometer, for a robot that has been held still for a moment."""
+        recent = [s for s in samples[-40:] if s["ok"]]
+        if recent:
+            a = self.rot @ np.mean([s["accel"] for s in recent], axis=0)
+            self.g = -a / max(np.linalg.norm(a), 1e-6)
+            self.last_seq, self.last_t = recent[-1]["seq"], recent[-1]["t"]
 
     def update(self, samples):
         for s in samples:
@@ -165,7 +176,7 @@ class GravityFilter:
                 self.g = g_acc
                 continue
             self.g = self.g - np.cross(w, self.g) * dt  # rotate with the body
-            k = 0.02 if abs(np.linalg.norm(a) - 9.81) < 2.0 else 0.002  # trust accel when ~1 g
+            k = 0.005 if abs(np.linalg.norm(a) - 9.81) < 2.0 else 0.0005  # trust accel when ~1 g
             self.g = (1 - k) * self.g + k * g_acc
             self.g /= np.linalg.norm(self.g)
         return self.g
@@ -706,7 +717,7 @@ def main():
         wait_for_start(f"paused ({reason})")
         print("Resuming: standing up in 1 s...")
         stand_up(1.0)
-        grav.g = None  # the robot was moved while limp: take "down" afresh from the accelerometer
+        grav.restart(list(port.imu))  # the robot was moved while limp
         last_action = np.zeros(6)
         actor_input.reset()
         segment += 1
