@@ -113,6 +113,8 @@ class Trotter:
         self.targets = [np.zeros(6)] * self.delay
         # policies with "tilt" get the Pi's tilt reading in place of the accelerometer, from samples at 200 Hz
         self.filter, self.imu_samples, self.substep = GravityFilter(np.zeros(3), np.eye(3)), [], 0
+        # it starts upright; the accelerometer can't say so while the robot drops the last millimetres
+        self.filter.g = np.array([0.0, 0.0, -1.0])
 
     def step(self, command, perturb=None):
         """One policy step (20 ms): read the sensors as the robot would, run the policy, move the servos."""
@@ -120,9 +122,8 @@ class Trotter:
         q = data.qpos[self.qpos].copy()
         accel = data.sensor("accel").data.copy() if data.time > 0 else np.array([0.0, 0.0, 9.81])
         if self.policy.meta.get("tilt"):
-            down = self.filter.update(self.imu_samples)
+            accel = -9.81 * self.filter.update(self.imu_samples)
             self.imu_samples = []
-            accel = -9.81 * down if down is not None else np.array([0.0, 0.0, 9.81])
         reading = {
             "imu_ang_vel": data.sensor("gyro").data.copy(),
             "imu_lin_acc": accel,
