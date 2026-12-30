@@ -41,8 +41,27 @@ NOISE = {"imu_ang_vel": 0.5, "imu_lin_acc": 2.0, "joint_pos": 0.02, "joint_vel":
 LIMIT = np.array([0.4, 0.4, 1.0])  # largest command: forward, left [m/s], turn left [rad/s]
 
 
+def add_ridges(spec, height: float, size: float = 6.0, cell: float = 0.15):
+    """Square tiles of random height up to ``height`` [m] around a flat starting patch."""
+    rng = np.random.default_rng(1)
+    centres = np.arange(-size / 2, size / 2, cell) + cell / 2
+    for x in centres:
+        for y in centres:
+            h = rng.uniform(0, height)
+            if math.hypot(x, y) > 0.4 and h > 0.001:
+                shade = 0.3 + 0.5 * h / height
+                spec.worldbody.add_geom(
+                    type=mujoco.mjtGeom.mjGEOM_BOX,
+                    size=[cell / 2, cell / 2, h / 2],
+                    pos=[x, y, h / 2],
+                    rgba=[shade, shade, shade, 1],
+                )
+
+
 class Trotter:
-    def __init__(self, path: str, delay: int = 0, noise: bool = False, stiffness: float = STIFFNESS):
+    def __init__(
+        self, path: str, delay: int = 0, noise: bool = False, stiffness: float = STIFFNESS, rough: float = 0.0
+    ):
         self.policy = NumpyPolicy(path)
         meta = self.policy.meta
         self.actor_input = ActorInput(meta["layout"])
@@ -53,6 +72,8 @@ class Trotter:
         for actuator in list(spec.actuators):  # the XML's own position actuators: the servo model below replaces them
             spec.delete(actuator)
         spec.body("base_link").add_site(name="imu_base")  # training reads the IMU at the base's origin
+        if rough:
+            add_ridges(spec, rough)
         for name, kind in (("gyro", mujoco.mjtSensor.mjSENS_GYRO), ("accel", mujoco.mjtSensor.mjSENS_ACCELEROMETER)):
             spec.add_sensor(name=name, type=kind, objtype=mujoco.mjtObj.mjOBJ_SITE, objname="imu_base")
         self.model = model = spec.compile()
@@ -126,8 +147,8 @@ class Trotter:
     def fallen(self) -> bool:
         """The base touches the floor (what ends an attempt in training), or lies on its side."""
         for contact in self.data.contact:
-            a, b = contact.geom1, contact.geom2
-            if self.floor in (a, b) and self.model.geom_bodyid[a + b - self.floor] == self.base:
+            a, b = (self.model.geom_bodyid[g] for g in (contact.geom1, contact.geom2))
+            if self.base in (a, b) and 0 in (a, b):  # body 0 is the world: the floor and the ridges
                 return True
         return self.data.xmat[self.base][8] < 0.3
 
@@ -306,9 +327,12 @@ def main():
     ap.add_argument(
         "--stiffness", type=float, default=STIFFNESS, help="servo stiffness [N.m/rad] the policy was trained with"
     )
+    ap.add_argument(
+        "--rough", type=float, nargs="?", const=0.01, default=0.0, help="tiles of random height, up to this [m]"
+    )
     ap.add_argument("--seconds", type=float, default=0, help="close the viewer after this long")
     a = ap.parse_args()
-    robot = Trotter(a.policy, a.delay, a.noise, a.stiffness)
+    robot = Trotter(a.policy, a.delay, a.noise, a.stiffness, a.rough)
     if a.test:
         measure(robot)
     else:
