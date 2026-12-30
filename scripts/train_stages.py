@@ -193,6 +193,17 @@ RUNS = {
 _SOFT_HIPS = {"env.events.hip_gains.params.stiffness_distribution_params": [0.33, 0.8]}
 RUNS["softhips"] = {**RUNS["v3"], "12_level_stand": _SOFT_HIPS}
 RUNS["softhips_effort"] = {**RUNS["v3"], "12_level_stand": {**_SOFT_HIPS, "env.rewards.hip_torques.weight": -0.1}}
+# as softhips, with the weight where the robot's is (it barely falls backwards at all joints 0: about 1.75 cm behind
+# the model's, which is 3.4 cm of the base) and no pull towards a standing pose: the policy chooses its own.
+RUNS["realbody"] = {
+    **RUNS["v3"],
+    "12_level_stand": {
+        **_SOFT_HIPS,
+        "env.events.base_com.params.com_range.x": [-0.054, -0.014],
+        "env.rewards.stand_posture.weight": 0.0,
+        "env.curriculum.stand_posture_ramp.params.modify_params.final_value": 0.0,
+    },
+}
 
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
 RAMPS = [
