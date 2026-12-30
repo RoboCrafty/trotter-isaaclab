@@ -32,19 +32,20 @@ TROTTER_USD_PATH = str(Path(__file__).resolve().parents[3] / "trotter_descriptio
 
 FOOT_SOLE_POINTS = {
     "lower_leg_link": (
-        (0.1486, 0.0187, -0.0339),
-        (0.1486, 0.0187, 0.0),
-        (0.1373, -0.0332, -0.0321),
-        (0.1373, -0.0332, -0.0018),
+        (0.1528, 0.0181, -0.0336),
+        (0.1528, 0.0181, 0.0015),
+        (0.1405, -0.0375, -0.0296),
+        (0.1405, -0.0375, -0.0025),
     ),
     "lower_leg_link_2": (
-        (0.0187, -0.1481, -0.0009),
-        (0.0187, -0.1481, 0.033),
-        (-0.0332, -0.1368, 0.0009),
-        (-0.0332, -0.1368, 0.0312),
+        (0.0181, -0.1528, -0.0015),
+        (0.0181, -0.1528, 0.0336),
+        (-0.0375, -0.1405, 0.0025),
+        (-0.0375, -0.1405, 0.0296),
     ),
 }
-"""Corners of each sole [m] in its lower-leg body frame, taken from ``feet.stl``. There is no foot body."""
+"""Corners of each sole [m] in its lower-leg body frame, taken from ``feet_sole.stl`` (the TPU sole). There is no
+foot body."""
 
 ##
 # Servo model: Feetech STS3215 @ 7.4 V
@@ -100,10 +101,10 @@ TROTTER_CFG = ArticulationCfg(
         articulation_props=[NewtonArticulationCfg(self_collision_enabled=True)],
     ),
     init_state=ArticulationCfg.InitialStateCfg(
-        # Measured in simulation: with all joints at 0 the robot rests with its base frame at z = 0.327 m
+        # Measured in simulation: with all joints at 0 the robot rests with its base frame at z = 0.335 m
         # (the USD base frame is higher than the XML's 0.18). Spawn about 1 cm above that, never below it:
         # spawning with the feet inside the ground launches the robot.
-        pos=(0.0, 0.0, 0.335),
+        pos=(0.0, 0.0, 0.344),
         joint_pos={".*": 0.0},
     ),
     actuators={"hip_thigh": HIP_THIGH_SERVO_CFG, "knee": KNEE_SERVO_CFG},

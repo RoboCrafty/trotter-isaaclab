@@ -205,6 +205,20 @@ Task families live in `src/trotter_isaaclab/tasks`. Within a manager-based famil
 robot-specific scenes, registrations, and agent configurations live in `config/trotter`. Add another robot by
 creating a sibling of `config/trotter`; add another task by creating a sibling task-family directory.
 
+## Updating the robot from Onshape
+
+Training loads `trotter_description/isaac/robot/robot.usda`; MuJoCo tools read `trotter_description/robot.xml`.
+
+```bash
+uvx onshape-to-robot trotter_description    # needs the Onshape API keys in the environment
+# on a machine with Isaac Lab, from the repository root:
+rm -rf trotter_description/isaac/robot      # or the converter writes robot_1/ next to it
+python <IsaacLab>/scripts/tools/convert_mjcf.py trotter_description/robot.xml trotter_description/isaac/robot.usda
+```
+
+Then check the joint limits in `robot.xml` (they come from the Onshape mates), and, if the feet or legs changed,
+`FOOT_SOLE_POINTS` and the spawn height in `assets/trotter.py`.
+
 ## Project assets
 
 Keep project-owned USD files and related data under `src/trotter_isaaclab/assets/data`. The asset module exposes a
