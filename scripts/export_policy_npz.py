@@ -28,6 +28,16 @@ NORM_EPS = 1.0e-2  # rsl_rl EmpiricalNormalization
 CLIP_ACTIONS = 4.0  # as in rsl_rl_ppo_cfg.py; the Pi limits its outputs to this
 
 
+def trained_with_tilt(checkpoint):
+    """Whether the run's saved settings give the policy the tilt reading in place of the accelerometer."""
+    folder = os.path.dirname(os.path.abspath(checkpoint))
+    for path in (os.path.join(folder, "params", "env.yaml"), os.path.join(folder, "env.yaml")):
+        if os.path.exists(path):
+            with open(path) as file:
+                return any(line.strip() == "tilt: true" for line in file)
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("checkpoint")
@@ -53,7 +63,8 @@ def main():
 
     meta = {"checkpoint": os.path.basename(a.checkpoint), "n_layers": len(w), "activation": "elu",
             "clip_actions": CLIP_ACTIONS, "joints": JOINTS, "layout": layout, "action_scale": ACTION_SCALE,
-            "policy_dt": POLICY_DT, "note": "Isaac Lab / rsl_rl, obs normalisation folded into layer 0"}
+            "policy_dt": POLICY_DT, "tilt": trained_with_tilt(a.checkpoint),
+            "note": "Isaac Lab / rsl_rl, obs normalisation folded into layer 0"}
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     np.savez(a.out, meta=json.dumps(meta), **{f"w{i}": x.astype(np.float32) for i, x in enumerate(w)},
              **{f"b{i}": x.astype(np.float32) for i, x in enumerate(b)})

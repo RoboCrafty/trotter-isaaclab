@@ -136,10 +136,10 @@ STAGES = [
         },
     ),
     (
-        "13_low_noise",
-        2000,
-        "Sensor noise close to the real robot's, so that it can notice a slow lean",
-        LOW_NOISE,
+        "13_tilt",
+        3000,
+        "A tilt reading in place of the raw accelerometer, which footsteps shake by 20 deg and more",
+        {"env.observations.policy.imu_lin_acc.params.tilt": True, **both("env.observations.policy.imu_lin_acc", 0.3)},
     ),
 ]
 

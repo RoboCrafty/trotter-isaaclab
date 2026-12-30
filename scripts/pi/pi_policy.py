@@ -706,6 +706,7 @@ def main():
         wait_for_start(f"paused ({reason})")
         print("Resuming: standing up in 1 s...")
         stand_up(1.0)
+        grav.g = None  # the robot was moved while limp: take "down" afresh from the accelerometer
         last_action = np.zeros(6)
         actor_input.reset()
         segment += 1
@@ -769,6 +770,8 @@ def main():
             dq = (q - last_q) / dt if last_q is not None and dt < 0.1 else np.zeros(6)  # zero after a pause
             last_q, last_q_t = q, t_read
             acc = rot @ np.mean([x["accel"] for x in fresh], axis=0)  # includes gravity, like the simulated IMU
+            if meta.get("tilt"):  # trained with the tilt reading instead: which way is up, times 9.81
+                acc = -9.81 * g
             actor = actor_input({"imu_ang_vel": w, "imu_lin_acc": acc, "command": command, "joint_pos": q,
                                  "joint_vel": dq, "actions": last_action})
             action = policy(actor).astype(np.float64)

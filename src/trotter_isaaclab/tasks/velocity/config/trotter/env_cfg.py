@@ -108,7 +108,7 @@ class TrotterPolicyObsCfg(ObsGroup):
     )
     imu_lin_acc = ObsTerm(
         func=imu_lin_acc_delayed,
-        params={"max_delay": 0.0},
+        params={"max_delay": 0.0, "tilt": False},
         noise=Unoise(n_min=-0.2, n_max=0.2),
         history_length=HISTORY,
     )

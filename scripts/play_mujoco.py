@@ -29,7 +29,7 @@ import numpy as np
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "scripts", "pi"))
-from pi_policy import ActorInput, NumpyPolicy  # noqa: E402
+from pi_policy import ActorInput, GravityFilter, NumpyPolicy  # noqa: E402
 
 PHYSICS_DT, SUBSTEPS = 0.0025, 8  # 20 ms per policy step
 STIFFNESS, DAMPING = 5.0, 0.15
@@ -111,14 +111,21 @@ class Trotter:
         self.last_action = np.zeros(6)
         self.last_q = data.qpos[self.qpos].copy()
         self.targets = [np.zeros(6)] * self.delay
+        # policies with "tilt" get the Pi's tilt reading in place of the accelerometer, from samples at 200 Hz
+        self.filter, self.imu_samples, self.substep = GravityFilter(np.zeros(3), np.eye(3)), [], 0
 
     def step(self, command, perturb=None):
         """One policy step (20 ms): read the sensors as the robot would, run the policy, move the servos."""
         data = self.data
         q = data.qpos[self.qpos].copy()
+        accel = data.sensor("accel").data.copy() if data.time > 0 else np.array([0.0, 0.0, 9.81])
+        if self.policy.meta.get("tilt"):
+            down = self.filter.update(self.imu_samples)
+            self.imu_samples = []
+            accel = -9.81 * down if down is not None else np.array([0.0, 0.0, 9.81])
         reading = {
             "imu_ang_vel": data.sensor("gyro").data.copy(),
-            "imu_lin_acc": data.sensor("accel").data.copy() if data.time > 0 else np.array([0.0, 0.0, 9.81]),
+            "imu_lin_acc": accel,
             "command": np.asarray(command, dtype=np.float64),
             "joint_pos": q,
             "joint_vel": (q - self.last_q) / (SUBSTEPS * PHYSICS_DT),
@@ -143,6 +150,12 @@ class Trotter:
                 data.xfrc_applied[:] = 0
                 mujoco.mjv_applyPerturbForce(self.model, data, perturb)
             mujoco.mj_step(self.model, data)
+            self.substep += 1
+            if self.substep % 2 == 0:
+                self.imu_samples.append(
+                    {"seq": self.substep, "t": data.time, "ok": True,
+                     "gyro": data.sensor("gyro").data.copy(), "accel": data.sensor("accel").data.copy()}
+                )  # fmt: skip
 
     def fallen(self) -> bool:
         """The base touches the floor (what ends an attempt in training), or lies on its side."""

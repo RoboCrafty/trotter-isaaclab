@@ -73,10 +73,31 @@ class imu_ang_vel_gain(_DelayedReading):
 
 
 class imu_lin_acc_delayed(_DelayedReading):
-    """The accelerometer, late."""
+    """The accelerometer, late.
 
-    def __call__(self, env: ManagerBasedRLEnv, max_delay: float = 0.0) -> torch.Tensor:
-        return self._delay(env, mdp.imu_lin_acc(env), max_delay)
+    With ``tilt``, a tilt reading instead: which way is up, times 9.81 (what the accelerometer reads at rest), as
+    the Pi works it out from gyro and accelerometer (GravityFilter in scripts/pi/pi_policy.py). The footsteps hardly
+    reach it, but it can be off by up to ``TILT_ERROR`` either way, drawn at each reset.
+    """
+
+    TILT_ERROR = 0.052  # sine of 3 deg, about the Pi's filter while walking
+
+    def __init__(self, cfg: ObservationTermCfg, env: ManagerBasedRLEnv):
+        super().__init__(cfg, env)
+        self._error = torch.zeros(env.num_envs, 3, device=env.device)
+
+    def reset(self, env_ids=None):
+        super().reset(env_ids)
+        ids = slice(None) if env_ids is None else env_ids
+        self._error[ids, :2] = torch.empty_like(self._error[ids, :2]).uniform_(-self.TILT_ERROR, self.TILT_ERROR)
+
+    def __call__(self, env: ManagerBasedRLEnv, max_delay: float = 0.0, tilt: bool = False) -> torch.Tensor:
+        if tilt:
+            up = self._error - env.scene["robot"].data.projected_gravity_b.torch
+            value = 9.81 * up / up.norm(dim=1, keepdim=True)
+        else:
+            value = mdp.imu_lin_acc(env)
+        return self._delay(env, value, max_delay)
 
 
 class joint_pos_offset(_DelayedReading):
