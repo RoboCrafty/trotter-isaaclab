@@ -302,9 +302,10 @@ def main():
     check = ["isaaclab", "-p", "scripts/gait_report.py", "--checkpoint", str(model.resolve())]
     overrides = [o for o in overrides if not o.startswith("env.events.push_robot")]  # the check has no pushes
     flat = check + ["--task", FLAT]  # the gait is judged on flat ground, so that all stages compare
-    gait = run(flat + ["--output", str((out / "gait.png").resolve())] + overrides, out / "gait.txt")
+    flat_overrides = [o for o in overrides if not o.startswith(TERRAINS)]  # which has no terrain to set
+    gait = run(flat + ["--output", str((out / "gait.png").resolve())] + flat_overrides, out / "gait.txt")
     if a.stage > 1:
-        run(flat + ["--shake_test"] + overrides, out / "shake.txt")
+        run(flat + ["--shake_test"] + flat_overrides, out / "shake.txt")
     if a.stage >= ROUGH_FROM:
         rough = check + ["--task", ROUGH, "--output", str((out / "gait_rough.png").resolve())]
         run(rough + overrides, out / "gait_rough.txt")
