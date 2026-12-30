@@ -5,7 +5,8 @@
     python scripts/servo_angles.py zero thigh_right knee_left   # only these joints
     python scripts/servo_angles.py full_torque   # allow 100% torque (came set to 50%)
     python scripts/servo_angles.py half_torque   # back to the original 50% settings
-    python scripts/servo_angles.py gain 32       # position gain P (came set to 16), D = 0
+    python scripts/servo_angles.py gain 32       # position gain P (came set to 16); damping D = 0
+    python scripts/servo_angles.py gain 30 --damping 16   # with damping
     python scripts/servo_angles.py gain 16 --hip 24   # 24 for the hips, 16 for the rest (also --thigh, --knee)
     python scripts/servo_angles.py change_id 5 20   # give servo 5 the ID 20 (stored in the servo)
 
@@ -87,16 +88,16 @@ def read_reg(port, servo_id, address, size):
     return read_reply(port)
 
 
-def set_gain(port, servo_id, p_gain):
-    """Store P = p_gain, D = 0 and read it back: a write can get lost on the bus. True once it reads right."""
+def set_gain(port, servo_id, p_gain, d_gain=0):
+    """Store P = p_gain, D = d_gain and read them back: a write can get lost on the bus. True once they read right."""
     for _ in range(5):
         write_reg(port, servo_id, LOCK, 0)  # unlock EEPROM
         write_reg(port, servo_id, P_GAIN, p_gain)
-        write_reg(port, servo_id, D_GAIN, 0)
+        write_reg(port, servo_id, D_GAIN, d_gain)
         write_reg(port, servo_id, LOCK, 1)  # lock EEPROM again
         time.sleep(0.05)
         back = read_reg(port, servo_id, P_GAIN, 2)
-        if back is not None and list(back) == [p_gain, 0]:
+        if back is not None and list(back) == [p_gain, d_gain]:
             return True
     return False
 
@@ -315,22 +316,23 @@ def main():
         return
 
     if sys.argv[1:2] == ["gain"]:
-        # Position gain P of the servos' own controller: higher = stiffer.
+        # Position gain P of the servos' own controller: higher = stiffer. D damps: it resists speed.
         # They came set to 16 (LeRobot's value); BAM's STS3215 model was
         # identified at the factory default 32, with D = 0.
         ap = argparse.ArgumentParser(prog="servo_angles.py gain", allow_abbrev=False)
         ap.add_argument("all", type=int, nargs="?", help="for every joint not named below")
         for kind in ("thigh", "hip", "knee"):
             ap.add_argument(f"--{kind}", type=int, help=f"for both {kind}s")
+        ap.add_argument("--damping", type=int, default=0, help="D, for every joint (0: none)")
         a = ap.parse_args(sys.argv[2:])
         gains = {name: getattr(a, name.split("_")[0]) for name in JOINTS}
         gains = {name: a.all if g is None else g for name, g in gains.items()}
-        if any(g is None or not 0 < g <= 254 for g in gains.values()):
-            ap.error("every joint needs a gain from 1 to 254, e.g. `gain 16` or `gain 16 --hip 24`")
+        if any(g is None or not 0 < g <= 254 for g in gains.values()) or not 0 <= a.damping <= 254:
+            ap.error("every joint needs a gain from 1 to 254, e.g. `gain 16`, `gain 30 --damping 16`")
         failed = []
         for name, joint in JOINTS.items():
-            if set_gain(port, joint["id"], gains[name]):
-                print(f"{name:12s} P = {gains[name]}, D = 0")
+            if set_gain(port, joint["id"], gains[name], a.damping):
+                print(f"{name:12s} P = {gains[name]}, D = {a.damping}")
             else:
                 failed.append(name)
                 print(f"{name:12s} DID NOT TAKE IT")
