@@ -99,6 +99,29 @@ class NumpyPolicy:
         return np.clip(x, -clip, clip) if clip else x
 
 
+class GaitClock:
+    """The clock input of policies trained to copy a reference walk (meta "gait"), as in training
+    (observations.gait_clock). It runs while the robot is told to move and starts over after standing."""
+
+    def __init__(self, meta):
+        self.gait = meta.get("gait")
+        self.phase = 0.0
+
+    def reset(self):
+        self.phase = 0.0
+
+    def __call__(self, command, dt):
+        """One policy step: the command within what the policy was trained on, and the clock input."""
+        if not self.gait:
+            return command, np.zeros(2)
+        command = np.clip(command, -np.array(self.gait["max_command"]), self.gait["max_command"])
+        if np.linalg.norm(command) <= self.gait["moving_threshold"]:
+            self.phase = 0.0
+            return command, np.zeros(2)
+        self.phase = (self.phase + dt / self.gait["cycle"]) % 1.0
+        return command, np.array([math.sin(2 * math.pi * self.phase), math.cos(2 * math.pi * self.phase)])
+
+
 class ActorInput:
     """Actor vector like mjlab: terms in order; a term with history holds its
     last h readings, oldest first (filled with the first reading after a reset)."""
@@ -550,6 +573,7 @@ def main():
         sys.exit(f"Joint names differ: policy {policy_names} vs servos {NAMES}")
     P = [NAMES.index(n) for n in policy_names]  # policy joint k is servo P[k]
     actor_input = ActorInput(meta["layout"])
+    gait_clock = GaitClock(meta)
     action_scale = meta["action_scale"]
     # Run at the step the policy was trained with (re-export with export_policy.py to store it).
     policy_dt = args.dt or meta.get("policy_dt")
@@ -720,6 +744,7 @@ def main():
         grav.restart(list(port.imu))  # the robot was moved while limp
         last_action = np.zeros(6)
         actor_input.reset()
+        gait_clock.reset()
         segment += 1
         web.state = "running"
         next_tick = time.monotonic()
@@ -747,7 +772,7 @@ def main():
                     print("command:", typed, '("x" + Enter: back to the page)')
                 except ValueError:
                     print('type e.g. "0.2 0 0" (vx vy yaw)')
-            command = typed if typed is not None else web.current()
+            command, clock = gait_clock(typed if typed is not None else web.current(), policy_dt)
             st = read_state(port)
             t_read = time.monotonic() - t_start
             # A servo that misses a reply: use its last reading for up to 5 steps (100 ms), then pause.
@@ -784,7 +809,7 @@ def main():
             if meta.get("tilt"):  # trained with the tilt reading instead: which way is up, times 9.81
                 acc = -9.81 * g
             actor = actor_input({"imu_ang_vel": w, "imu_lin_acc": acc, "command": command, "joint_pos": q,
-                                 "joint_vel": dq, "actions": last_action})
+                                 "joint_vel": dq, "actions": last_action, "gait_clock": clock})
             action = policy(actor).astype(np.float64)
             last_action = action
             target_policy = np.degrees(action_scale * action * args.scale)

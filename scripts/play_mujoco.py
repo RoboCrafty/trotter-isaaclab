@@ -29,7 +29,7 @@ import numpy as np
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(REPO, "scripts", "pi"))
-from pi_policy import ActorInput, GravityFilter, NumpyPolicy  # noqa: E402
+from pi_policy import ActorInput, GaitClock, GravityFilter, NumpyPolicy  # noqa: E402
 
 PHYSICS_DT, SUBSTEPS = 0.0025, 8  # 20 ms per policy step
 STIFFNESS, DAMPING = 5.0, 0.15
@@ -65,6 +65,7 @@ class Trotter:
         self.policy = NumpyPolicy(path)
         meta = self.policy.meta
         self.actor_input = ActorInput(meta["layout"])
+        self.clock = GaitClock(meta)
         self.scale, self.delay, self.noise, self.stiffness = meta["action_scale"], delay, noise, stiffness
         self.rng = np.random.default_rng(0)
 
@@ -108,6 +109,7 @@ class Trotter:
         data.qpos[2] += 0.003 - lowest  # feet just above the floor
         mujoco.mj_forward(model, data)
         self.actor_input.reset()
+        self.clock.reset()
         self.last_action = np.zeros(6)
         self.last_q = data.qpos[self.qpos].copy()
         self.targets = [np.zeros(6)] * self.delay
@@ -124,10 +126,12 @@ class Trotter:
         if self.policy.meta.get("tilt"):
             accel = -9.81 * self.filter.update(self.imu_samples)
             self.imu_samples = []
+        command, clock = self.clock(np.asarray(command, dtype=np.float64), SUBSTEPS * PHYSICS_DT)
         reading = {
             "imu_ang_vel": data.sensor("gyro").data.copy(),
             "imu_lin_acc": accel,
-            "command": np.asarray(command, dtype=np.float64),
+            "command": command,
+            "gait_clock": clock,
             "joint_pos": q,
             "joint_vel": (q - self.last_q) / (SUBSTEPS * PHYSICS_DT),
             "actions": self.last_action,
@@ -185,6 +189,7 @@ def measure(robot: Trotter):
     }
     print(f"{'command':12s} {'asked':>6s} {'got':>6s}   leg speed [rad/s]  falls in 20 s")
     for name, command in commands.items():
+        command = robot.clock(np.array(command, dtype=float), 0.0)[0]  # within what the policy was trained on
         robot.reset()
         speeds, legs, falls = [], [], 0
         for step in range(1000):

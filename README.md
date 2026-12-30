@@ -24,6 +24,19 @@ To run several stages unattended, training each one on until it stops improving:
 python scripts/train_chain.py 5 12 --run v3
 ```
 
+## Walking like a reference
+
+`Trotter-Reference-v0` is one run from scratch, no stages: the policy is rewarded for copying a walk planned by
+[Placo](https://github.com/Rhoban/placo), and gets a gait clock as an extra input.
+
+```bash
+isaaclab train --rl_library rsl_rl --task Trotter-Reference-v0 --num_envs 4096
+```
+
+`scripts/reference_walk.py` shows that walk in the browser with sliders for its settings, and `--save` writes the
+table training reads. Export and run the policy like any other (`--stiffness 15` in MuJoCo); it was trained for
+commands up to 0.2 m/s forward, 0.12 m/s sideways and 0.8 rad/s.
+
 ## Sim-to-sim check in MuJoCo
 
 `scripts/play_mujoco.py` runs an exported policy in plain MuJoCo (also on a Mac), with the robot's own input code.
