@@ -10,11 +10,11 @@
     python scripts/servo_angles.py gain 16 --hip 24   # 24 for the hips, 16 for the rest (also --thigh, --knee)
     python scripts/servo_angles.py change_id 5 20   # give servo 5 the ID 20 (stored in the servo)
 
-Calibration: put the robot in the reference pose (the one whose joint angles
-you measured in Onshape, `pose` below) and run `zero` once. Each servo then
-stores that position (as the count of its `pose` angle, relative to `ref`) in
-the servo's position offset, permanently, and from then on: joint angle =
-sign * (count - 2048) * 360/4096 + ref. Torque is switched off for the joint.
+Calibration: put the robot in its calibration stand, which holds every joint
+at 0 (the pose of the Onshape assembly and of the simulation), and run `zero`
+once. Each servo then stores that position in its position offset,
+permanently, and from then on: joint angle = sign * (count - 2048) * 360/4096
++ ref. Torque is switched off for the joint.
 
 `sign` is -1 where the servo counts the opposite way to the simulation's
 joint (move the joint the way the simulation calls positive: the printed
@@ -35,21 +35,19 @@ import serial
 
 # Joint (simulation name, without "joint_") -> servo ID, `ref` = the joint
 # angle [deg] at servo count 2048 (the middle of the servo's one-turn range),
-# `pose` = the joint angle [deg] in the calibration pose (measured in
-# Onshape; used by `zero`), direction, and torque per amp [N*m/A] from the
-# datasheet: 0.706 for the C044 (1:191), 0.428 for the C046 (1:147). In
-# simulation order.
-# The thighs' calibration pose is 167 deg, but they must be able to go either
-# way from 0: `zero` stores the pose as the count that puts 0 deg at 2048
-# (ref 0), not the pose itself at 2048: the servo only accepts counts 0..4095.
+# `pose` = the joint angle [deg] in the calibration stand (used by `zero`),
+# direction, and torque per amp [N*m/A] from the datasheet: 0.706 for the C044
+# (1:191), 0.428 for the C046 (1:147). In simulation order.
+# `ref` differs from `pose` so that each joint's range fits the servo's counts
+# 0..4095; `zero` stores the count that belongs to `pose`.
 KT_C044, KT_C046 = 0.706, 0.428
 JOINTS = {
-    "thigh_left":  {"id": 1, "ref": 0.0,   "pose": 167.0,  "sign": +1, "kt": KT_C044},
-    "hip_left":    {"id": 2, "ref": 77.0,  "pose": 77.0,   "sign": -1, "kt": KT_C044},
-    "knee_left":   {"id": 3, "ref": -31.5, "pose": -31.5,  "sign": -1, "kt": KT_C046},
-    "thigh_right": {"id": 4, "ref": 0.0,   "pose": 167.0,  "sign": -1, "kt": KT_C044},
-    "hip_right":   {"id": 5, "ref": -77.0, "pose": -77.0,  "sign": -1, "kt": KT_C044},
-    "knee_right":  {"id": 6, "ref": -31.5, "pose": -31.5,  "sign": +1, "kt": KT_C046},
+    "thigh_left":  {"id": 1, "ref": 0.0,   "pose": 0.0, "sign": +1, "kt": KT_C044},
+    "hip_left":    {"id": 2, "ref": 77.0,  "pose": 0.0, "sign": -1, "kt": KT_C044},
+    "knee_left":   {"id": 3, "ref": -31.5, "pose": 0.0, "sign": -1, "kt": KT_C046},
+    "thigh_right": {"id": 4, "ref": 0.0,   "pose": 0.0, "sign": -1, "kt": KT_C044},
+    "hip_right":   {"id": 5, "ref": -77.0, "pose": 0.0, "sign": -1, "kt": KT_C044},
+    "knee_right":  {"id": 6, "ref": -31.5, "pose": 0.0, "sign": +1, "kt": KT_C046},
 }
 
 ID_REG, TORQUE_ENABLE, LOCK, PRESENT_POSITION = 5, 40, 55, 56  # register addresses
@@ -294,8 +292,10 @@ def main():
             time.sleep(0.05)
             write_reg(port, sid, LOCK, 1)  # lock EEPROM again
             time.sleep(0.1)
-            print(f"{name:12s} offset {old} -> {new}; now reads {read_position(port, sid)} "
-                  f"(should be ~{round(target)}); torque is off")
+            now = read_position(port, sid)
+            angle = None if now is None else joint["sign"] * (_signed(now, 15) - 2048) * 360 / 4096 + joint["ref"]
+            print(f"{name:12s} offset {old} -> {new}; now at "
+                  f"{'no reply' if angle is None else f'{angle:+.1f} deg'} (should be {joint['pose']:+.1f}); torque is off")
         return
 
     if sys.argv[1:] in (["full_torque"], ["half_torque"]):
