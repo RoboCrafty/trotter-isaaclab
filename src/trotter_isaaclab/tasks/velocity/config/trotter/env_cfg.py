@@ -305,6 +305,12 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
                 "tolerance": FOOT_TILT_LIMIT,
             },
         )
+        # off until a run raises it (train_stages.py, "softhips_effort"): leaning on the hips costs
+        r.hip_torques = RewTerm(
+            func=mdp.joint_torques_l2,
+            weight=0.0,
+            params={"asset_cfg": SceneEntityCfg("robot", joint_names="joint_hip_.*")},
+        )
         r.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-20.0)
 
         # --- curriculum: one change at a time, see the schedule at the top of the file ---

@@ -188,6 +188,12 @@ RUNS = {
     "hips": {"12_level_stand": {"env.events.hip_gains.params.stiffness_distribution_params": [0.5, 1.1]}},
 }
 
+# from the robot's sine test (--start): under body weight the hips give way like 5 to 12 N.m/rad, not 15.
+# "softhips_effort" also pays for leaning on them, so that it looks for another way to balance.
+_SOFT_HIPS = {"env.events.hip_gains.params.stiffness_distribution_params": [0.33, 0.8]}
+RUNS["softhips"] = {**RUNS["v3"], "12_level_stand": _SOFT_HIPS}
+RUNS["softhips_effort"] = {**RUNS["v3"], "12_level_stand": {**_SOFT_HIPS, "env.rewards.hip_torques.weight": -0.1}}
+
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
 RAMPS = [
     "feet_slide",
