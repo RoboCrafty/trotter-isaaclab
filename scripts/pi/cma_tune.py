@@ -11,7 +11,7 @@ A candidate is tried on 6 commands, each a separate trial: 1.5 s standing, then 
     trial score (0..1) = time survived / TRIAL  x  (0.6 + 0.4 x exp(-(tilt rms / 12 deg)^2))
                          x (0.2 + 0.8 x yaw-rate achieved / commanded)   [turning trials only]
                          x 0.5                                           [if it fell]
-A fall ends the trial; pi_policy.py goes limp, you put the robot back upright, and 2 s after it is upright the
+A fall ends the trial; pi_policy.py goes limp, you put the robot back upright, and 3 s after it is upright the
 next trial starts by itself. STOP (or a lost servo) throws the trial away and repeats it.
 A candidate's fitness is the mean of its 6 scores. Every generation also evaluates the current mean (the centre
 of the cloud) first, so you can see real progress through the noise.
@@ -60,17 +60,23 @@ class Tuner:
     def __init__(self, outdir, names, max_cmd, pop=16, trial_s=6.0, settle_s=1.5, level=0.7, sigma=0.3,
                  generations=4, seed=1, eval_mean=True, resume=False):
         import cma  # pip install cma (pure python, needs numpy)
+        if not resume and os.path.isdir(outdir) and os.listdir(outdir):  # never mix with or overwrite an old run
+            archive = f"{outdir.rstrip('/')}_{time.strftime('%Y-%m-%d_%H-%M-%S')}"
+            os.rename(outdir, archive)
+            print(f"CMA: {outdir} already had a run: moved to {archive}")
         os.makedirs(outdir, exist_ok=True)
         self.dir, self.names, self.max_cmd = outdir, names, np.array(max_cmd, dtype=float)
         self.trial_s, self.settle_s, self.level = trial_s, settle_s, level
         self.generations, self.eval_mean = generations, eval_mean
         self.state_path = os.path.join(outdir, "state.pkl")
-        self.gen, self.best_fit, self.done = 0, -1.0, False
+        self.gen, self.best_fit, self.done, self.mid = 0, -1.0, False, None
         if resume and os.path.exists(self.state_path):
             with open(self.state_path, "rb") as f:
                 d = pickle.load(f)
             self.es, self.gen, self.best_fit = pickle.loads(d["es"]), d["gen"], d["best_fit"]
-            print(f"CMA: resumed at generation {self.gen}")
+            self.mid = d if d.get("queue") else None
+            print(f"CMA: resumed in generation {self.gen + 1}" +
+                  (f" at candidate {len(d['fit']) + 1}" if self.mid else ""))
         else:
             self.es = cma.CMAEvolutionStrategy(np.zeros(12), sigma, {
                 "popsize": pop, "seed": seed, "bounds": [-1.5, 1.5], "verbose": -9})
@@ -81,8 +87,18 @@ class Tuner:
                                   "wz_mean", "volts_min", "score"])
         if self.gen >= generations:
             self.done = True
+        elif self.mid:  # stopped part way through a generation: carry on with its next candidate
+            self.xs, self.queue, self.fit = self.mid["xs"], self.mid["queue"], list(self.mid["fit"])
+            self.ci, self.di, self.scores = len(self.fit), 0, []
+            self._reset_trial()
         else:
             self._start_generation()
+
+    def _save_state(self, mid):
+        with open(self.state_path, "wb") as f:
+            pickle.dump({"es": self.es.pickle_dumps(), "gen": self.gen, "best_fit": self.best_fit,
+                         "queue": self.queue if mid else None, "xs": self.xs if mid else None,
+                         "fit": self.fit if mid else None}, f)
 
     ##
     # Generations and candidates
@@ -114,8 +130,7 @@ class Tuner:
                 w.writerow(["gen", "mean_fitness", "sample_best", "sample_mean", "sample_worst", "sigma"])
             w.writerow([self.gen, round(mean_fit, 3), round(max(sample_fit), 3), round(float(np.mean(sample_fit)), 3),
                         round(min(sample_fit), 3), round(float(self.es.sigma), 3)])
-        with open(self.state_path, "wb") as f:
-            pickle.dump({"es": self.es.pickle_dumps(), "gen": self.gen, "best_fit": self.best_fit}, f)
+        self._save_state(False)
         print(f"CMA generation {self.gen} done: centre {mean_fit:.2f}, samples best {max(sample_fit):.2f} "
               f"mean {np.mean(sample_fit):.2f} worst {min(sample_fit):.2f}. Centre saved to mean.json")
         if self.gen >= self.generations:
@@ -163,6 +178,10 @@ class Tuner:
         """The robot fell during the trial."""
         if self.t0 is None:
             return
+        if now - self.t0 < self.settle_s:  # never got going (still being placed?): not the candidate's fault
+            print("    paused while settling: trial repeated")
+            self._reset_trial()
+            return
         self._finish(True, max(0.0, now - self.t0 - self.settle_s))
 
     def abort(self):
@@ -196,3 +215,5 @@ class Tuner:
             self.ci, self.di, self.scores = self.ci + 1, 0, []
             if self.ci == len(self.queue):
                 self._end_generation()
+            else:
+                self._save_state(True)

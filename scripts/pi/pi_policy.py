@@ -538,6 +538,7 @@ def main():
     parser.add_argument("--cma-pop", type=int, default=16, help="candidates per generation")
     parser.add_argument("--cma-gens", type=int, default=4, help="generations")
     parser.add_argument("--cma-trial", type=float, default=6.0, help="seconds per command")
+    parser.add_argument("--cma-settle", type=float, default=5.0, help="seconds standing still before each command")
     parser.add_argument("--cma-level", type=float, default=0.7, help="command as a fraction of full stick")
     parser.add_argument("--cma-sigma", type=float, default=0.3, help="initial step size (x in [-1, 1])")
     parser.add_argument("--cma-seed", type=int, default=1)
@@ -578,7 +579,7 @@ def main():
     tuner = None
     if args.cma:
         from cma_tune import Tuner
-        tuner = Tuner(args.cma, NAMES, MAX_CMD, pop=args.cma_pop, trial_s=args.cma_trial, level=args.cma_level,
+        tuner = Tuner(args.cma, NAMES, MAX_CMD, pop=args.cma_pop, trial_s=args.cma_trial, settle_s=args.cma_settle, level=args.cma_level,
                       sigma=args.cma_sigma, generations=args.cma_gens, seed=args.cma_seed,
                       resume=args.cma_resume)
     web = Web()
@@ -688,8 +689,8 @@ def main():
             g = idle_tick()
             tilt = tilt_of(g)
             upright_since = (upright_since or time.monotonic()) if tilt < 10.0 else None
-            if auto and upright_since and time.monotonic() - upright_since > 2.0:
-                break  # tuning: the next trial starts 2 s after it is put back upright
+            if auto and upright_since and time.monotonic() - upright_since > 3.0:
+                break  # tuning: the next trial starts 3 s after it is put back upright
             if web.start.is_set():
                 if upright_since and time.monotonic() - upright_since > 0.5:
                     break
