@@ -178,10 +178,8 @@ class Tuner:
         """The robot fell during the trial."""
         if self.t0 is None:
             return
-        if now - self.t0 < self.settle_s:  # never got going (still being placed?): not the candidate's fault
-            print("    paused while settling: trial repeated")
-            self._reset_trial()
-            return
+        # A fall while standing still counts too (survived 0 s): the policy's own bursts after a walk are exactly
+        # what the gains and offsets should be tuned against. Only abort() (STOP, a lost servo) repeats a trial.
         self._finish(True, max(0.0, now - self.t0 - self.settle_s))
 
     def abort(self):
