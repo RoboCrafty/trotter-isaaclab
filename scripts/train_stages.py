@@ -205,6 +205,39 @@ RUNS["realbody"] = {
     },
 }
 
+# overnight runs from 56999 on the re-exported robot. What made it fall like the real one in MuJoCo: a slippery floor,
+# commands 40 to 60 ms late, soft hips and a balance that is off. Also: harder pushes, following and staying up pay
+# more, the policy picks its own stance. "night_back" has the weight 1.75 cm back; "night_tilt" reads tilt.
+_NIGHT = {
+    **_SOFT_HIPS,
+    "env.events.physics_material.params.static_friction_range": [0.3, 1.2],
+    "env.events.physics_material.params.dynamic_friction_range": [0.3, 1.1],
+    "env.actions.joint_pos.max_delay": 2,
+    "env.events.add_base_mass.params.mass_distribution_params": [0.9, 1.1],
+    "env.events.base_com.params.com_range.x": [-0.025, 0.025],  # about 1.2 cm for the whole robot
+    "env.events.push_robot.interval_range_s": [4.0, 8.0],
+    **{f"env.events.push_robot.params.velocity_range.{a}": [-0.4, 0.4] for a in ("x", "y")},
+    **{f"env.events.push_robot.params.velocity_range.{a}": [-0.6, 0.6] for a in ("roll", "pitch")},
+    "env.rewards.progress_lin.weight": 2.0,
+    "env.rewards.progress_ang.weight": 1.5,
+    "env.rewards.termination_penalty.weight": -60.0,
+    "env.rewards.stand_posture.weight": 0.0,
+    "env.curriculum.stand_posture_ramp.params.modify_params.final_value": 0.0,
+}
+RUNS["night"] = {**RUNS["v3"], "12_level_stand": _NIGHT}
+RUNS["night_back"] = {
+    **RUNS["v3"],
+    "12_level_stand": {**_NIGHT, "env.events.base_com.params.com_range.x": [-0.055, -0.015]},
+}
+RUNS["night_tilt"] = {
+    **RUNS["v3"],
+    "12_level_stand": {
+        **_NIGHT,
+        "env.observations.policy.imu_lin_acc.params.tilt": True,
+        **both("env.observations.policy.imu_lin_acc", 0.3),
+    },
+}
+
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
 RAMPS = [
     "feet_slide",
