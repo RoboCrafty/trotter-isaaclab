@@ -22,14 +22,14 @@ echo "Found $mac, pairing..."
 # One session, with an agent and the adapter pairable: without them no bond is stored, and the controller is
 # turned away when it tries to reconnect.
 {
-    echo "agent NoInputNoOutput"; echo "default-agent"; echo "pairable on"
+    # trust first: the controller connects as soon as it is paired, and the Pi refuses one it doesn't trust yet
+    # ("Access denied" in its log)
+    echo "agent NoInputNoOutput"; echo "default-agent"; echo "pairable on"; echo "trust $mac"; sleep 1
     echo "pair $mac"; sleep 8
-    # before connecting: the Pi turns away a controller it doesn't trust yet ("Access denied" in its log)
-    echo "trust $mac"; sleep 1
     echo "connect $mac"; sleep 5
     echo "quit"
 } | bluetoothctl >/dev/null
-# again, in case the pairing took longer than the pause
+# again, in case pairing reset it
 bluetoothctl trust "$mac" >/dev/null
 info=$(bluetoothctl info "$mac")
 if grep -q "Bonded: yes" <<<"$info" && grep -q "Trusted: yes" <<<"$info"; then
