@@ -24,10 +24,12 @@ echo "Found $mac, pairing..."
 {
     echo "agent NoInputNoOutput"; echo "default-agent"; echo "pairable on"
     echo "pair $mac"; sleep 8
+    # before connecting: the Pi turns away a controller it doesn't trust yet ("Access denied" in its log)
+    echo "trust $mac"; sleep 1
     echo "connect $mac"; sleep 5
     echo "quit"
 } | bluetoothctl >/dev/null
-# Trust it on its own, after pairing: without trust the Pi denies the controller when it connects.
+# again, in case the pairing took longer than the pause
 bluetoothctl trust "$mac" >/dev/null
 info=$(bluetoothctl info "$mac")
 if grep -q "Bonded: yes" <<<"$info" && grep -q "Trusted: yes" <<<"$info"; then
