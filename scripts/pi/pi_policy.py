@@ -531,6 +531,16 @@ def main():
                         help="multiply the policy's joint offsets (e.g. 0.5 for a gentle first try)")
     parser.add_argument("--dt", type=float,
                         help="policy step in seconds, if the .npz doesn't say (0.01 for runs since dec2, 0.02 before)")
+    parser.add_argument("--tune", help="gain/offset json from --cma (mean.json or best.json): applied to the policy's targets")
+    parser.add_argument("--cma", metavar="DIR", help="tune the per-joint gain and offset with CMA-ES on the robot "
+                        "(see cma_tune.py); results in DIR")
+    parser.add_argument("--cma-resume", action="store_true", help="continue the --cma run in DIR")
+    parser.add_argument("--cma-pop", type=int, default=16, help="candidates per generation")
+    parser.add_argument("--cma-gens", type=int, default=4, help="generations")
+    parser.add_argument("--cma-trial", type=float, default=6.0, help="seconds per command")
+    parser.add_argument("--cma-level", type=float, default=0.7, help="command as a fraction of full stick")
+    parser.add_argument("--cma-sigma", type=float, default=0.3, help="initial step size (x in [-1, 1])")
+    parser.add_argument("--cma-seed", type=int, default=1)
     args = parser.parse_args()
 
     port = open_port()
@@ -560,6 +570,17 @@ def main():
     print(f"Policy step: {policy_dt * 1000:.0f} ms ({1 / policy_dt:.0f} Hz)")
     print(f"Policy {meta['checkpoint']}: inputs " + ", ".join(
         f"{n} x{h}" if h > 1 else n for n, _, h in meta["layout"]))
+    gain, offset = np.ones(6), np.zeros(6)  # per joint, servo order: target = policy target * gain + offset (deg)
+    if args.tune:
+        from cma_tune import load_params
+        gain, offset = load_params(args.tune, NAMES)
+        print("Tuned: gain", gain.round(2), "offset [deg]", offset.round(1))
+    tuner = None
+    if args.cma:
+        from cma_tune import Tuner
+        tuner = Tuner(args.cma, NAMES, MAX_CMD, pop=args.cma_pop, trial_s=args.cma_trial, level=args.cma_level,
+                      sigma=args.cma_sigma, generations=args.cma_gens, seed=args.cma_seed,
+                      resume=args.cma_resume)
     web = Web()
     if start_gamepad:
         start_gamepad(web, MAX_CMD)
@@ -656,7 +677,7 @@ def main():
                 commands.put(line)
     threading.Thread(target=read_terminal, daemon=True).start()
 
-    def wait_for_start(state):
+    def wait_for_start(state, auto=False):
         """Limp (or holding the pose) until Start / Resume (page) or Enter."""
         web.state = state
         web.start.clear()
@@ -667,6 +688,8 @@ def main():
             g = idle_tick()
             tilt = tilt_of(g)
             upright_since = (upright_since or time.monotonic()) if tilt < 10.0 else None
+            if auto and upright_since and time.monotonic() - upright_since > 2.0:
+                break  # tuning: the next trial starts 2 s after it is put back upright
             if web.start.is_set():
                 if upright_since and time.monotonic() - upright_since > 0.5:
                     break
@@ -709,12 +732,14 @@ def main():
     at_limit = 0
     last_imu_seq = -1
     last_q, last_q_t = None, 0.0
-    def pause(reason):
+    def pause(reason, fell=False):
         nonlocal last_action, next_tick, segment
+        if tuner:
+            tuner.fall(time.monotonic()) if fell else tuner.abort()  # a fall is scored, anything else is repeated
         torque_off(port)
         print(f"Paused ({reason}): limp.")
         log_file.flush()
-        wait_for_start(f"paused ({reason})")
+        wait_for_start(f"paused ({reason})", auto=fell and tuner is not None and not tuner.done)
         print("Resuming: standing up in 1 s...")
         stand_up(1.0)
         grav.restart(list(port.imu))  # the robot was moved while limp
@@ -772,8 +797,14 @@ def main():
             w = rot @ np.mean([x["gyro"] for x in fresh], axis=0) - bias
             tilt = tilt_of(g)
             if tilt > MAX_TILT:
-                pause(f"tilt {tilt:.0f} deg")
+                pause(f"tilt {tilt:.0f} deg", fell=True)
                 continue
+            if tuner:
+                command = tuner.tick(time.monotonic(), tilt, w[2], min(st[n]["volts"] for n in NAMES))
+                if tuner.done:
+                    break
+                gain, offset = tuner.params
+                web.state = tuner.label()
             q = np.radians([st[n]["angle"] for n in NAMES])[P]  # policy joint order from here on
             # Joint speed from the last two positions: the servos' own speed reading lags by about 20 ms, which
             # the simulated robot doesn't have, and which makes the policy twitch.
@@ -790,12 +821,13 @@ def main():
             target_policy = np.degrees(action_scale * action * args.scale)
             target = np.zeros(6)
             target[P] = target_policy  # back to the servo order
+            target = target * gain + offset
             over = any(not (TARGET_LIMITS[n.split("_")[0]][0] <= a <= TARGET_LIMITS[n.split("_")[0]][1])
                        for n, a in zip(NAMES, target))
             at_limit = at_limit + 1 if over else 0
             if at_limit >= 10:
                 at_limit = 0
-                pause("targets at the joint limits (fallen?)")
+                pause("targets at the joint limits (fallen?)", fell=True)
                 continue
             if not args.dry_run:
                 sync_write_targets(port, target)
