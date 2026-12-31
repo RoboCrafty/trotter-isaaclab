@@ -100,6 +100,18 @@ def stand_posture(
     return angle[:, asset_cfg.joint_ids].abs().sum(dim=1) * ~_moving(env, command_name)
 
 
+def stand_uneven(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
+    """Penalize the legs for not mirroring each other [rad], only while told to stand still. Any stance, as long as
+    it is the same on both sides: with no standing pose to aim for, it learned to stand with one leg back."""
+    asset = env.scene["robot"]
+    angle, joint = asset.data.joint_pos.torch, asset.joint_names.index
+    uneven = sum(
+        (angle[:, joint(f"joint_{k}_left")] - angle[:, joint(f"joint_{k}_right")]).abs() for k in ("thigh", "knee")
+    )
+    uneven += (angle[:, joint("joint_hip_left")] + angle[:, joint("joint_hip_right")]).abs()  # the hips turn mirrored
+    return uneven * ~_moving(env, command_name)
+
+
 def stand_tilted(env: ManagerBasedRLEnv, command_name: str) -> torch.Tensor:
     """Penalize the body's tilt from upright (its sine), only while told to stand still.
 

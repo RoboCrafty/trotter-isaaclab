@@ -45,6 +45,7 @@ from .rewards import (
     stand_level,
     stand_posture,
     stand_tilted,
+    stand_uneven,
 )
 from .terrain import TROTTER_ROUGH_TERRAINS_CFG
 
@@ -311,6 +312,7 @@ class TrotterRoughEnvCfg(LocomotionVelocityRoughEnvCfg):
             weight=0.0,
             params={"asset_cfg": SceneEntityCfg("robot", joint_names="joint_hip_.*")},
         )
+        r.stand_uneven = RewTerm(func=stand_uneven, weight=0.0, params={"command_name": "base_velocity"})
         r.termination_penalty = RewTerm(func=mdp.is_terminated, weight=-20.0)
 
         # --- curriculum: one change at a time, see the schedule at the top of the file ---

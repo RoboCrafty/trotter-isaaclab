@@ -238,6 +238,12 @@ RUNS["night_tilt"] = {
     },
 }
 
+# from night_tilt's model (--start): it stood with one leg forward and one back
+RUNS["even"] = {
+    **RUNS["v3"],
+    "12_level_stand": {**RUNS["night_tilt"]["12_level_stand"], "env.rewards.stand_uneven.weight": -2.0},
+}
+
 # stage 1 phases the walking rules in; a later stage starts with a walking robot, so they are all on from the start
 RAMPS = [
     "feet_slide",
